@@ -1,6 +1,6 @@
 import type { Today } from "@/lib/view";
 import type { BannerContent } from "./banner";
-import { between, clock, count, updates, worth } from "./words";
+import { between, clock, count, lasting, updates, wasDown, wholeDay, worth } from "./words";
 
 const RED_AFTER_MS = 15 * 60_000;
 const orders = (n: number) => count(n, "paid order");
@@ -18,7 +18,7 @@ export function bannerFor(t: Today): Omit<BannerContent, "actions"> & { does?: {
 
   if (counts.missed) {
     const { missed } = t.worth;
-    const long = outage && !outage.who && outage.endedAt ? `Holdfast was down for ${between(outage.startedAt, outage.endedAt)}. Someone may have typed orders in by hand, so we’re asking first.` : "We’re asking first, as you set in Connections.";
+    const long = outage && !outage.who && outage.endedAt ? `Holdfast was down for ${lasting(outage.downSeconds * 1000)}. Someone may have typed orders in by hand, so we’re asking first.` : "We’re asking first, as you set in Connections.";
     return {
       tone: "red", loud: true, icon: "alert",
       title: `${updates(counts.missed)} ${counts.missed === 1 ? "was" : "were"} missed. We can get ${counts.missed === 1 ? "it" : "them"} back.`,
@@ -49,10 +49,10 @@ export function bannerFor(t: Today): Omit<BannerContent, "actions"> & { does?: {
     return { tone: "red", loud: true, icon: "alert", title: `${counts.needs.toLocaleString("en-IN")} ${counts.needs === 1 ? "update needs" : "updates need"} your attention`, text: "They’re held, not lost. Open one to see what happened and what to do.", does: [{ label: counts.needs === 1 ? "Open it" : "Open the first one", what: "showNeeds" }] };
 
   if (outage?.finishedAt && outage.endedAt) {
-    const was = `${outage.who ?? "Holdfast"} was down for ${between(outage.startedAt, outage.endedAt)}, from ${clock(outage.startedAt)} to ${clock(outage.endedAt)}.`;
+    const was = wasDown(outage, t.now);
     const { back, closed, total } = outage.tally;
     if (!total) return { tone: "green", icon: "check", title: "Back to normal. Nothing was missed.", text: was };
-    return { tone: "green", icon: "check", title: `${updates(back)} recovered. Nothing needs you.`, text: `${was} ${outage.who ? "We sent what we’d kept when it came back." : "We found what was missed and got it back."}${closed ? ` You left out ${closed}.` : ""}` };
+    return { tone: "green", icon: "check", title: `${updates(back)} recovered. Nothing needs you.`, text: `${was} ${outage.who ? "We sent what we’d kept when it came back." : "We found what was missed and got it back."}${closed ? ` You left out ${closed}.` : ""}${wholeDay(outage, counts.recovered)}` };
   }
 
   if (!counts.all)

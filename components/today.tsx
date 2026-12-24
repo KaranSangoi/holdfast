@@ -17,7 +17,7 @@ import { SidePanel, useOpenEvent } from "./side-panel";
 import { Skeleton } from "./skeleton";
 import { bannerFor, type Does } from "./today-banner";
 import { Button, Empty, FIELD, Icon } from "./ui";
-import { between, clock, today as dayAndTime, updates, worth } from "./words";
+import { between, clock, today as dayAndTime, updates, wasDown, wholeDay, worth } from "./words";
 
 const TAB_LABEL: Record<Tab, string> = { needs: "Needs you", missed: "Missed", waiting: "Kept safe", recovered: "Recovered", ok: "On time", closed: "Closed", all: "All" };
 const NOTHING: Record<Tab, [string, string]> = {
@@ -99,7 +99,7 @@ export function Today({ first }: { first: TodayData }) {
         {split ? (
           <ResultPair
             recovered={outage.tally.back}
-            recoveredText={outage.who ? `${outage.who} was down for ${between(outage.startedAt, outage.endedAt!)}. We sent these when it came back.` : "We got these back from the senders, and your apps have them now."}
+            recoveredText={`${outage.who ? `${wasDown(outage, t.now)} We sent these when it came back.` : "We got these back from the senders, and your apps have them now."}${wholeDay(outage, counts.recovered)}`}
             needs={counts.needs}
             needsText={`${t.worth.needs.orders ? `${t.worth.needs.orders === 1 ? "A paid order" : "Paid orders"}${worth(t.worth.needs)}. ` : ""}Held so nothing is created twice.`}
             onRecovered={() => goTo("recovered")}

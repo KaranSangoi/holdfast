@@ -1,5 +1,5 @@
 import { money } from "@/lib/money";
-import type { HeldFor, Status, Tone, Worth } from "@/lib/view";
+import type { HeldFor, OutageView, Status, Tone, Worth } from "@/lib/view";
 import type { IconName } from "./ui";
 
 export const STATUS: Record<Status, [label: string, tone: Tone, icon: IconName]> = {
@@ -41,6 +41,18 @@ export function lasting(ms: number) {
   const h = Math.floor(m / 60);
   return m % 60 ? `${count(h, "hour")} ${m % 60} min` : count(h, "hour");
 }
+/** "Test store was down for 6 seconds at 6:30 pm", or "dropped 3 times between 6:28 pm and 6:30 pm, down for 48 seconds in all". */
+export function wasDown(o: OutageView, now: string) {
+  const who = o.who ?? "Holdfast";
+  const long = lasting(o.downSeconds * 1000);
+  const [from, to] = [when(o.startedAt, now), when(o.endedAt ?? now, now)];
+  const during = from === to ? `at ${from}` : null;
+  return o.times > 1 ? `${who} dropped ${o.times === 2 ? "twice" : `${o.times} times`} ${during ?? `between ${from} and ${to}`}, down for ${long} in all.` : `${who} was down for ${long}${during ? ` ${during}` : `, from ${from} to ${to}`}.`;
+}
+
+/** The big number is about one outage and the tab counts the whole day, so say how they fit together. */
+export const wholeDay = (o: OutageView, recovered: number) => (o.otherOutages && recovered > o.tally.back ? ` With ${count(o.otherOutages, "other outage")} today, that’s ${recovered.toLocaleString("en-IN")} recovered.` : "");
+
 export const between = (from: string, to: string) => lasting(Date.parse(to) - Date.parse(from));
 
 export const amount = (n: number | null, currency: string | null) => (n === null ? "" : money(n, currency ?? undefined));

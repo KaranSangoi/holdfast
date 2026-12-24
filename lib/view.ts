@@ -60,6 +60,9 @@ export type OutageView = {
   tally: Tally;
   bySource: { source: SourceName; total: number; back: number }[];
   longestWaitSeconds: number | null;
+  times: number; // how many times it dropped before it was over
+  downSeconds: number;
+  otherOutages: number; // other ones in the last 24 hours that held something up
 };
 
 export type Health = { name: string; slots: Slot[]; downSeconds: number };
@@ -145,7 +148,7 @@ export async function readToday(w: Workspace, ask: { tab?: Tab; source?: SourceN
     counts,
     worth: { needs: worth("needs"), missed: worth("missed") },
     tab,
-    rows: await listEvents(w.id, { statuses: IN_TAB[tab], source: ask.source, q: ask.q, recent: true, limit: 50 }),
+    rows: await listEvents(w.id, { statuses: IN_TAB[tab], source: ask.source, q: ask.q, recent: true, limit: tab === "missed" || tab === "needs" || ask.q ? 50 : 12 }),
     sent: Object.fromEntries(SOURCES.map((s) => [s, bySource.find((b) => b.source === s)?.n ?? 0])) as Record<SourceName, number>,
     lastReceivedAt: iso(last?.at ?? null),
     firstNeeds: counts.needs ? ((await row<{ id: string }>("select id from events where workspace_id = $1 and status = 'needs' order by sent_at desc, seq desc limit 1", [w.id]))?.id ?? null) : null,
@@ -158,7 +161,7 @@ export async function readToday(w: Workspace, ask: { tab?: Tab; source?: SourceN
 
 const readApps = (workspaceId: string) =>
   rows<AppView>(
-    `select a.id, a.name, a.state, a.catching_up "catchingUp", o.started_at "downSince", a.last_problem problem, a.checks, a.next_check_at "nextCheckAt",
+    `select a.id, a.name, a.state, a.catching_up "catchingUp", coalesce(o.resumed_at, o.started_at) "downSince", a.last_problem problem, a.checks, a.next_check_at "nextCheckAt",
        (select count(*) from deliveries d where d.app_id = a.id and d.status in ('waiting', 'sending')) waiting,
        (select round(avg(ms)) from (select t.ms from attempts t join deliveries d on d.id = t.delivery_id where d.app_id = a.id and t.result = 'ok' order by t.id desc limit 20) x)::int "typicalMs"
      from apps a left join outages o on o.app_id = a.id and o.ended_at is null
@@ -166,10 +169,15 @@ const readApps = (workspaceId: string) =>
     [workspaceId],
   );
 
+/** Only the time it was really down. Working spells in between don't count. */
+const DOWN_SECONDS = "(o.down_before + extract(epoch from coalesce(o.ended_at, now()) - coalesce(o.resumed_at, o.started_at)))::int";
+
 /** The one outage worth talking about: still going on first, then not finished, then the latest from today. */
 async function readOutage(workspaceId: string): Promise<OutageView | null> {
-  const o = await row<{ id: string; app_id: string | null; who: string | null; started_at: Date; ended_at: Date | null; finished_at: Date | null; reminded_at: Date | null }>(
-    `select o.*, a.name who from outages o left join apps a on a.id = o.app_id
+  const o = await row<{ id: string; app_id: string | null; who: string | null; started_at: Date; ended_at: Date | null; finished_at: Date | null; reminded_at: Date | null; times: number; seconds: number; others: number }>(
+    `select o.*, a.name who, ${DOWN_SECONDS} seconds,
+       (select count(*) from outages x where x.workspace_id = $1 and x.id <> o.id and x.started_at > now() - interval '24 hours'
+          and (exists (select 1 from deliveries d where d.outage_id = x.id) or exists (select 1 from events e where e.outage_id = x.id))) others from outages o left join apps a on a.id = o.app_id
      where o.workspace_id = $1 and (o.finished_at is null or o.finished_at > now() - interval '12 hours')
      order by (o.app_id is null and o.ended_at is not null and o.finished_at is null) desc, (o.ended_at is null) desc, (o.finished_at is null) desc, coalesce(o.finished_at, o.started_at) desc limit 1`,
     [workspaceId],
@@ -183,8 +191,8 @@ async function readOutage(workspaceId: string): Promise<OutageView | null> {
     rows<{ source: SourceName; total: number; back: number }>(`select source, count(*) total, count(*) filter (where back) back from (${mine}) x group by source`, [o.id]),
     row<{ s: number | null }>(
       o.app_id
-        ? "select extract(epoch from max(arrived_at - created_at))::int s from deliveries where outage_id = $1 and status = 'arrived'"
-        : "select extract(epoch from max(d.arrived_at - e.sent_at))::int s from events e join deliveries d on d.event_id = e.id where e.outage_id = $1 and d.status = 'arrived'",
+        ? "select extract(epoch from max(coalesce((select min(t.at) from attempts t where t.delivery_id = d.id and t.result = 'ok'), d.arrived_at) - d.created_at))::int s from deliveries d where d.outage_id = $1 and d.status = 'arrived'"
+        : "select extract(epoch from max(coalesce((select min(t.at) from attempts t where t.delivery_id = d.id and t.result = 'ok'), d.arrived_at) - e.sent_at))::int s from events e join deliveries d on d.event_id = e.id where e.outage_id = $1 and d.status = 'arrived'",
       [o.id],
     ),
   ]);
@@ -198,6 +206,9 @@ async function readOutage(workspaceId: string): Promise<OutageView | null> {
     tally,
     bySource: SOURCES.flatMap((s) => bySource.find((b) => b.source === s) ?? []),
     longestWaitSeconds: wait?.s ?? null,
+    times: o.times,
+    downSeconds: o.seconds,
+    otherOutages: o.others,
   };
 }
 
@@ -215,8 +226,8 @@ async function readHealth(workspaceId: string, apps: AppView[]) {
     ),
     rows<{ app_id: string | null; first: number; last: number; seconds: number }>(
       `select app_id, floor(extract(epoch from now() - started_at) / 1800)::int "first", greatest(0, floor(extract(epoch from now() - coalesce(ended_at, now())) / 1800))::int "last",
-         extract(epoch from coalesce(ended_at, now()) - greatest(started_at, now() - interval '24 hours'))::int seconds
-       from outages where workspace_id = $1 and coalesce(ended_at, now()) > now() - interval '24 hours'`,
+         least(86400, ${DOWN_SECONDS}) seconds
+       from outages o where workspace_id = $1 and coalesce(ended_at, now()) > now() - interval '24 hours'`,
       [workspaceId],
     ),
   ]);
@@ -239,7 +250,7 @@ async function readHealth(workspaceId: string, apps: AppView[]) {
 /* ------------------------------------------------------------ one update */
 
 export type Tone = "red" | "amber" | "blue" | "green" | "grey";
-export type Moment = { at: string; title: string; text?: string; tone: Tone; icon: "send" | "check" | "x" | "box" | "clock" | "search" | "minus" | "alert" | "person" };
+export type Moment = { at: string; title: string; text?: string; tone: Tone; icon: "send" | "check" | "x" | "box" | "clock" | "search" | "minus" | "alert" | "person" | "refresh" };
 export type Try = { at: string; ms: number; result: string; status: number | null; reply: string | null };
 export type Went = { id: string; app: string; appDown: boolean; status: "waiting" | "sending" | "arrived" | "held" | "closed"; kept: boolean; heldFor: HeldFor | null; note: string | null; arrivedAt: string | null; nextAt: string; tries: Try[] };
 export type Detail = Row & { externalId: string; type: string; orderNo: string | null; details: [string, string][]; raw: string; repeats: number; missedAt: string | null; went: Went[]; story: Moment[] };

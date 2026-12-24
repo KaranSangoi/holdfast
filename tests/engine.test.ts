@@ -85,6 +85,24 @@ describe("when an app is down", () => {
     expect(said[1]).toContain("30 updates recovered. Nothing for you to do.");
   });
 
+  test("an app that keeps dropping has one outage, with all of its numbers together", async () => {
+    const { id, apps } = await space("store");
+    apps.store!.answer = () => 503;
+    for (const s of many(20)) await arrive(id, s);
+    await turnUntil(async () => (await statuses(id)).kept === 20);
+    // Back for a moment, long enough for a few to get through, then gone again. Twice.
+    for (const enough of [4, 9]) {
+      apps.store!.answer = () => (apps.store!.got.length < enough ? 200 : 503);
+      await turnUntil(async () => apps.store!.got.length >= enough && (await row<{ state: string }>("select state from apps where id = $1", [apps.store!.appId]))!.state === "down");
+    }
+    apps.store!.answer = () => 200;
+    await turnUntil(() => apps.store!.got.length === 20);
+    await turn();
+    expect((await messages(id)).at(-1)).toContain("20 updates recovered");
+    const all = await pool.query("select times from outages where workspace_id = $1", [id]);
+    expect(all.rows).toEqual([{ times: 3 }]);
+  });
+
   test("a slow app never holds up a healthy one", async () => {
     const { id, apps } = await space("store", "email");
     apps.store!.answer = () => "hang";

@@ -7,7 +7,7 @@ import type { OutageView, Slot, Today } from "@/lib/view";
 import { Timeline } from "./event-detail";
 import { copy, useAct, useSay } from "./live";
 import { Button, Card, Chip, Facts, FIELD, Steps } from "./ui";
-import { between, lasting, updates, when } from "./words";
+import { clockWithSeconds, lasting, updates, wasDown, when } from "./words";
 
 export function OutageCard({ today: t, outage: o }: { today: Today; outage: OutageView }) {
   const app = t.apps.find((a) => a.name === o.who);
@@ -17,6 +17,7 @@ export function OutageCard({ today: t, outage: o }: { today: Today; outage: Outa
   const wait = app?.nextCheckAt ? Math.max(0, Math.round((Date.parse(app.nextCheckAt) - Date.parse(t.now)) / 1000)) : 0;
   const items: Parameters<typeof Timeline>[0]["items"] = [{ at: o.startedAt, title: `${who} stopped ${o.who ? "answering" : ""}`.trim(), text: open ? (app?.problem ?? undefined) : undefined, tone: "red", icon: "x" }];
   if (o.who) items.push({ at: o.startedAt, title: "We stopped sending", text: "So it isn’t hit with hundreds of tries.", tone: "amber", icon: "box" });
+  if (o.times > 1) items.push({ at: o.startedAt, title: `Came back and dropped again${o.times > 2 ? `, ${o.times - 1} times` : ""}`, text: "Close together, so we count it as one outage.", tone: "amber", icon: "refresh" });
   if (o.remindedAt) items.push({ at: o.remindedAt, title: "Still down after 15 minutes", text: "We told you again.", tone: "red", icon: "alert" });
   if (open && o.who) items.push({ at: null, title: wait ? `Checking again in ${wait} s` : "Checking now", text: app?.checks ? `Checked ${app.checks} ${app.checks === 1 ? "time" : "times"} so far.` : undefined, tone: "grey", icon: "clock" });
   if (o.endedAt) {
@@ -27,7 +28,7 @@ export function OutageCard({ today: t, outage: o }: { today: Today; outage: Outa
     else if (tally.left) items.push({ at: null, title: "Sending what was held up", text: "A few at a time, so it isn’t overloaded.", tone: "blue", icon: "send" });
   }
   return (
-    <Card title={`What happened to ${who}`} aside={open ? <Chip tone="red" icon="x">Down for {between(o.startedAt, t.now)}</Chip> : <Chip tone="green" icon="check">Working</Chip>}>
+    <Card title={`What happened to ${who}`} aside={open ? <Chip tone="red" icon="x">Down for {lasting(o.downSeconds * 1000)}</Chip> : <Chip tone="green" icon="check">Working</Chip>}>
       <div className="px-[18px] pt-4 pb-1">
         <Timeline items={items} now={t.now} />
       </div>
@@ -41,13 +42,14 @@ export function Report({ today: t, outage: o }: { today: Today; outage: OutageVi
   if (!o.endedAt || !o.finishedAt || !o.tally.total) return null;
   const who = o.who ?? "Holdfast";
   const { total, back, needs, closed } = o.tally;
+  const short = Date.parse(o.endedAt) - Date.parse(o.startedAt) < 10 * 60_000;
   const lost = total - back - needs - closed;
   const how = o.who ? "kept safe" : "missed, then found";
   const text = [
-    `${who} was down for ${between(o.startedAt, o.endedAt)}, from ${when(o.startedAt, t.now)} to ${when(o.endedAt, t.now)}.`,
+    wasDown(o, t.now),
     `${updates(total)} ${total === 1 ? "was" : "were"} ${how}: ${o.bySource.map((s) => `${s.total} from ${SOURCE_LABEL[s.source]}`).join(", ")}.`,
     `${back} delivered since. ${needs ? `${needs} still being checked by hand. ` : ""}${closed ? `${closed} left out on purpose. ` : ""}${lost === 0 ? "None lost." : `${lost} not accounted for.`}`,
-    o.longestWaitSeconds ? `The longest anyone waited was ${lasting(o.longestWaitSeconds * 1000)}.` : "",
+    o.longestWaitSeconds ? `The longest any of them waited was ${lasting(o.longestWaitSeconds * 1000)}${o.longestWaitSeconds > o.downSeconds ? ", catching up included" : ""}.` : "",
   ].filter(Boolean).join("\n");
   return (
     <Card title="Outage report">
@@ -55,13 +57,13 @@ export function Report({ today: t, outage: o }: { today: Today; outage: OutageVi
         <Facts
           wide
           items={[
-            ["Down for", between(o.startedAt, o.endedAt)],
-            ["From", `${when(o.startedAt, t.now)} to ${when(o.endedAt, t.now)}`],
+            ["Down for", `${lasting(o.downSeconds * 1000)}${o.times > 1 ? `, in ${o.times} drops` : ""}`],
+            ["When", short ? `${clockWithSeconds(o.startedAt)} to ${clockWithSeconds(o.endedAt)}` : `${when(o.startedAt, t.now)} to ${when(o.endedAt, t.now)}`],
             [o.who ? "Kept safe" : "Missed", updates(total)],
             ["Recovered", updates(back)],
             ...(needs ? [["Held for you", updates(needs)] as [string, string]] : []),
             ...(closed ? [["Left out", `${updates(closed)}, by you`] as [string, string]] : []),
-            ...(o.longestWaitSeconds ? [["Longest wait", lasting(o.longestWaitSeconds * 1000)] as [string, string]] : []),
+            ...(o.longestWaitSeconds ? [["Longest wait", `${lasting(o.longestWaitSeconds * 1000)}${o.longestWaitSeconds > o.downSeconds ? ", with catching up" : ""}`] as [string, string]] : []),
             ["Lost", String(lost)],
           ]}
         />

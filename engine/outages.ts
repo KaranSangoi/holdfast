@@ -5,6 +5,7 @@ import { claimOneFor, deliver } from "./deliver";
 import { appName, count, tell } from "./messages";
 
 const FAILURES_BEFORE_PAUSE = 3;
+const SAME_OUTAGE_SECONDS = 30;
 export const RED_AFTER_MINUTES = 15;
 
 /** Three failures in a row and we stop sending, so a struggling app isn't hammered with hundreds of tries. */
@@ -18,7 +19,17 @@ export async function noteFailure(appId: string, why: string) {
     );
     if (!app || app.state === "down" || app.failures < FAILURES_BEFORE_PAUSE) return;
 
-    const outage = await row<{ id: string }>("insert into outages (workspace_id, app_id, started_at) values ($1, $2, $3) returning id", [app.workspace_id, appId, app.failing_since], db);
+    // Dropping again while still catching up, or moments after, carries on the same outage.
+    // Otherwise one bad spell turns into several reports, each with only part of the numbers.
+    const again = await row<{ id: string }>(
+      `update outages set times = times + 1, down_before = down_before + extract(epoch from ended_at - coalesce(resumed_at, started_at))::int,
+         resumed_at = $2, ended_at = null, finished_at = null, reminded_at = null
+       where id = (select id from outages where app_id = $1 order by started_at desc limit 1)
+         and ended_at is not null and (finished_at is null or ended_at > now() - interval '${SAME_OUTAGE_SECONDS} seconds') returning id`,
+      [appId, app.failing_since],
+      db,
+    );
+    const outage = again ?? (await row<{ id: string }>("insert into outages (workspace_id, app_id, started_at) values ($1, $2, $3) returning id", [app.workspace_id, appId, app.failing_since], db));
     await db.query("update apps set state = 'down', catching_up = false, checks = 0, next_check_at = now() + make_interval(secs => check_seconds) where id = $1", [appId]);
     const kept = await rows<{ event_id: string }>(
       "update deliveries set kept = true, outage_id = $2 where app_id = $1 and status in ('waiting', 'sending') returning event_id",
@@ -26,7 +37,7 @@ export async function noteFailure(appId: string, why: string) {
       db,
     );
     if (kept.length) await refreshStatus(db, kept.map((d) => d.event_id));
-    await tell(db, app.workspace_id, "amber", `${app.name} has stopped working. We’re keeping its updates safe and will send them when it’s back.`);
+    await tell(db, app.workspace_id, "amber", `${app.name} has stopped working${again ? " again" : ""}. We’re keeping its updates safe and will send them when it’s back.`);
   });
 }
 
@@ -114,7 +125,7 @@ export async function remind() {
   const long = await rows<{ workspace_id: string; name: string; waiting: number }>(
     `with late as (
        update outages set reminded_at = now()
-       where ended_at is null and app_id is not null and reminded_at is null and started_at < now() - interval '${RED_AFTER_MINUTES} minutes'
+       where ended_at is null and app_id is not null and reminded_at is null and coalesce(resumed_at, started_at) < now() - interval '${RED_AFTER_MINUTES} minutes'
        returning id, workspace_id, app_id)
      select l.workspace_id, a.name, (select count(*) from deliveries d where d.outage_id = l.id and d.status in ('waiting', 'sending')) waiting
      from late l join apps a on a.id = l.app_id`,

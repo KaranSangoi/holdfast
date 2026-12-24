@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { readdir, rm, stat } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import EmbeddedPostgres from "embedded-postgres";
@@ -33,16 +33,30 @@ const answers = async (url: string) => {
   return client.connect().then(() => client.end().then(() => true), () => false);
 };
 
-const children: ChildProcess[] = [];
+let children: ChildProcess[] = [];
+let swapping = false; // true while new code replaces the running website and worker
 let postgres: EmbeddedPostgres | undefined;
 let stopping = false;
+
+async function stopChildren() {
+  for (const child of children) child.kill("SIGTERM");
+  await Promise.race([Promise.all(children.map((c) => c.exitCode !== null || c.signalCode !== null || new Promise((done) => c.once("exit", done)))), new Promise((done) => setTimeout(done, 8_000))]);
+  children = [];
+}
+
+/** The time of the newest change in our own code. */
+async function newestChange() {
+  const folders = ["app", "components", "db", "engine", "lab", "lib", "worker"];
+  const names = (await Promise.all(folders.map(async (f) => (await readdir(path.join(root, f), { recursive: true })).map((n) => path.join(root, f, n))))).flat();
+  const times = await Promise.all([...names, path.join(root, "proxy.ts")].map((n) => stat(n).then((s) => (s.isFile() ? s.mtimeMs : 0), () => 0)));
+  return Math.max(...times);
+}
 
 async function stop(code: number) {
   if (stopping) return;
   stopping = true;
   console.log("\nStopping…");
-  for (const child of children) child.kill("SIGTERM");
-  await Promise.race([Promise.all(children.map((c) => c.exitCode !== null || c.signalCode !== null || new Promise((done) => c.once("exit", done)))), new Promise((done) => setTimeout(done, 8_000))]);
+  await stopChildren();
   await postgres?.stop().catch(() => {});
   process.exit(code);
 }
@@ -54,7 +68,7 @@ function run(name: string, args: string[], env: NodeJS.ProcessEnv) {
   const child = spawn(process.execPath, args, { cwd: root, env, stdio: "inherit" });
   children.push(child);
   child.once("exit", (code) => {
-    if (stopping) return;
+    if (stopping || swapping) return;
     console.error(`The ${name} stopped by itself (${code}).`);
     void stop(1);
   });
@@ -105,22 +119,42 @@ try {
   const port = await freePort(3000);
   const APP_URL = `http://localhost:${port}`;
   const env = { ...process.env, DATABASE_URL, APP_URL, NEXT_TELEMETRY_DISABLED: "1" };
-  await finished(["--import", "tsx", "db/migrate.ts"], env);
+  const next = path.join("node_modules", "next", "dist", "bin", "next");
+
+  async function start() {
+    await finished(["--import", "tsx", "db/migrate.ts"], env);
+    await finished([next, "build"], env);
+    // The old ones keep running until the new build is known to be good.
+    swapping = true;
+    await stopChildren();
+    swapping = false;
+    run("website", [next, "start", "-H", "localhost", "-p", String(port)], env);
+    for (let i = 0; i < 60 && !stopping; i++) {
+      if ((await fetch(`${APP_URL}/api/health`).catch(() => undefined))?.ok) break;
+      await new Promise((done) => setTimeout(done, 500));
+    }
+    run("worker", ["--import", "tsx", "worker/index.ts"], env);
+  }
 
   console.log("2 of 3  Building the website (about a minute)");
-  const next = path.join("node_modules", "next", "dist", "bin", "next");
-  await finished([next, "build"], env);
-
-  console.log("3 of 3  Starting the website and the worker\n");
-  run("website", [next, "start", "-H", "localhost", "-p", String(port)], env);
-  for (let i = 0; i < 60 && !stopping; i++) {
-    if ((await fetch(`${APP_URL}/api/health`).catch(() => undefined))?.ok) break;
-    await new Promise((done) => setTimeout(done, 500));
-  }
-  run("worker", ["--import", "tsx", "worker/index.ts"], env);
+  let running = await newestChange();
+  await start();
+  console.log("\n3 of 3  Started the website and the worker");
   // The address is ours, so it's safe to hand to the Windows shell.
   if (process.argv.includes("open") && process.platform === "win32") spawn("cmd", ["/c", "start", "", APP_URL], { stdio: "ignore" });
-  console.log(`\nReady. Open ${APP_URL} in your browser.\nTo stop, press Ctrl+C here.\n`);
+  console.log(`\nReady. Open ${APP_URL} in your browser.\nTo stop, press Ctrl+C here. New code is picked up by itself.\n`);
+
+  while (!stopping) {
+    await new Promise((done) => setTimeout(done, 3_000));
+    const newest = await newestChange();
+    if (newest <= running || Date.now() - newest < 3_000) continue; // nothing new, or files are still being written
+    running = newest;
+    console.log("\nNew code. Building it now…");
+    await start().then(
+      () => console.log("\nNow running the new version.\n"),
+      () => console.error("\nThe new code doesn’t build, so the old version may misbehave until it’s fixed.\n"),
+    );
+  }
 } catch (error) {
   console.error(`\n${error instanceof Error ? error.message : error}`);
   await stop(1);
