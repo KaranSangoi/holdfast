@@ -1,7 +1,9 @@
 @echo off
 rem Double-click this file to run Holdfast on this computer.
+rem A private copy of Node in .tools is used first, so the one your other projects use is left alone.
 title Holdfast
 cd /d "%~dp0"
+set "PATH=%~dp0.tools;%PATH%"
 
 where node >nul 2>nul
 if errorlevel 1 (
@@ -14,12 +16,17 @@ if errorlevel 1 (
   goto end
 )
 
-if not exist "node_modules\embedded-postgres" (
-  echo First time only: getting what Holdfast needs. This takes a few minutes.
+if exist "node_modules\.package-lock.json" goto run
+echo First time only: getting what Holdfast needs. This takes a few minutes.
+if exist ".tools\npm\bin\npm-cli.js" (
+  node ".tools\npm\bin\npm-cli.js" install --no-audit --no-fund
+) else (
   call npm install --no-audit --no-fund
-  if errorlevel 1 goto end
 )
-call npm run local -- open
+if errorlevel 1 goto end
+
+:run
+node --import tsx scripts/local.ts open
 
 :end
 echo.
