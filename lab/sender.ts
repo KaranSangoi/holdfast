@@ -1,4 +1,4 @@
-import { type Db, pool, rows } from "@/lib/db";
+import { type Db, pool, row, rows } from "@/lib/db";
 import { signAs } from "@/lib/signatures";
 import type { SourceName } from "@/lib/sources";
 import type { Sample } from "./samples";
@@ -12,6 +12,24 @@ export async function queue(db: Db, workspaceId: string, items: ToSend[], from: 
      select $1, * from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::bigint[], $7::bigint[], $8::timestamptz[])`,
     [workspaceId, items.map((i) => i.source), items.map((i) => i.externalId), items.map((i) => i.type), items.map((i) => i.raw), items.map(() => from.run ?? null), items.map(() => from.send ?? null), items.map((i) => i.at ?? new Date())],
   );
+}
+
+/**
+ * What you send while earlier ones are still on their way, or kept safe, joins them.
+ * So after an outage the screen talks about everything you sent during it, not only the last press.
+ */
+export async function openSend(db: Db, workspaceId: string, kind: string, again = false) {
+  const pending = await row<{ id: number }>(
+    `update lab_sends set kind = case when $3 or kind = $2 then kind else 'mixed' end
+     where id = (select id from lab_sends where workspace_id = $1 order by id desc limit 1) and not again
+       and not exists (select 1 from lab_runs r where r.workspace_id = $1 and r.started_at > lab_sends.at)
+       and exists (select 1 from sender_events s left join events e on e.workspace_id = $1 and e.source = s.source and e.external_id = s.external_id
+         where s.send_id = lab_sends.id and (e.id is null or exists (select 1 from deliveries d where d.event_id = e.id and d.status in ('waiting', 'sending'))))
+     returning id`,
+    [workspaceId, kind, again],
+    db,
+  );
+  return (pending ?? (await row<{ id: number }>("insert into lab_sends (workspace_id, kind, again) values ($1, $2, $3) returning id", [workspaceId, kind, again], db)))!.id;
 }
 
 type Due = { id: number; workspace_id: string; source: SourceName; external_id: string; type: string; raw: string; secret: string };

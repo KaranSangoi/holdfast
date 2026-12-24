@@ -61,7 +61,7 @@ async function readLastSend(workspaceId: string): Promise<(LastSend & { id: numb
       'held', count(*) filter (where d.status = 'held'))
     from ours o join deliveries d on d.event_id = o.id join apps a on a.id = d.app_id where a.name = '${name}' and a.test_mode is not null)`;
   const facts = await row<Omit<LastSend, "kind" | "again" | "at">>(
-    `with mine as (select source, external_id, accepted from sender_events where send_id = $2),
+    `with mine as (select source, external_id, bool_or(accepted) accepted from sender_events where send_id = $2 group by 1, 2),
        ours as (select e.id, e.external_id, e.received_at, e.missed_at, e.sent_at from events e join mine m using (source, external_id) where e.workspace_id = $1)
      select (select count(*) from mine) total,
        (select count(*) from ours where received_at is not null) saved,
@@ -103,7 +103,7 @@ export async function readLab(w: Workspace): Promise<Lab> {
     rows<LabRow>(
       `select e.id, e.title, e.subtitle, e.amount, e.currency, e.status, ${SLIP("Test store")} store, ${SLIP("Test email")} email
        from events e where e.workspace_id = $1 and exists (select 1 from sender_events s where s.workspace_id = $1 and s.external_id = e.external_id and ($2::bigint is null or s.send_id = $2))
-       order by case e.status when 'needs' then 0 when 'missed' then 1 when 'kept' then 2 when 'moving' then 3 else 4 end, e.seq desc limit 10`,
+       order by case e.status when 'needs' then 0 when 'missed' then 1 when 'kept' then 2 when 'moving' then 3 else 4 end, e.seq desc limit 12`,
       [w.id, last?.id ?? null],
     ),
   ]);

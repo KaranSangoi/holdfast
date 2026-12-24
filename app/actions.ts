@@ -4,7 +4,7 @@ import { getBack } from "@/engine/compare";
 import { postMessage } from "@/engine/messages";
 import { clearTests, type Mode, setMode, setReceiver } from "@/lab/controls";
 import { sample, type SampleKind } from "@/lab/samples";
-import { queue } from "@/lab/sender";
+import { openSend, queue } from "@/lab/sender";
 import { startTest, stopTest, TEST_NAMES, type TestName } from "@/lab/tests";
 import { currentWorkspace } from "@/lib/current";
 import { pool, row, rows, transaction } from "@/lib/db";
@@ -198,8 +198,8 @@ export async function sendSamples(kind: SampleKind, count: number): Promise<Resu
   if (waiting!.n > 300) return no("Wait until the last ones have been sent.");
   const now = Date.now();
   await transaction(async (db) => {
-    const send = await row<{ id: number }>("insert into lab_sends (workspace_id, kind) values ($1, $2) returning id", [w.id, kind], db);
-    await queue(db, w.id, Array.from({ length: count }, (_, i) => ({ ...sample(kind), at: new Date(now + i * 60) })), { send: send!.id });
+    const send = await openSend(db, w.id, kind);
+    await queue(db, w.id, Array.from({ length: count }, (_, i) => ({ ...sample(kind), at: new Date(now + i * 60) })), { send });
   });
   return yes("");
 }
@@ -212,10 +212,10 @@ export async function repeatLast(): Promise<Result> {
   );
   if (!last) return no("Send something first.");
   await transaction(async (db) => {
-    const send = await row<{ id: number }>("insert into lab_sends (workspace_id, kind, again) values ($1, 'mixed', true) returning id", [w.id], db);
-    await queue(db, w.id, [{ source: last.source, externalId: last.external_id, type: last.type, raw: last.raw }], { send: send!.id });
+    const send = await openSend(db, w.id, "mixed", true);
+    await queue(db, w.id, [{ source: last.source, externalId: last.external_id, type: last.type, raw: last.raw }], { send });
   });
-  return yes("");
+  return yes("Sent the last one again, with the same ID.");
 }
 
 export async function switchApp(name: "Test store" | "Test email", mode: Mode): Promise<Result> {
