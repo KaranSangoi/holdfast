@@ -18,7 +18,7 @@ export async function migrate() {
   }
 }
 
-if (process.argv[1] === import.meta.filename) {
+if (process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === import.meta.filename.toLowerCase()) {
   await migrate();
   await pool.end();
 }

@@ -1,0 +1,125 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import net from "node:net";
+import path from "node:path";
+import EmbeddedPostgres from "embedded-postgres";
+import pg from "pg";
+
+/**
+ * Runs everything on one computer with one command: a small Postgres of its own, the website and the worker.
+ *   npm run local           start it
+ *   npm run local -- fresh  start it with an empty database
+ */
+const root = path.join(import.meta.dirname, "..");
+const folder = path.join(root, ".local-db");
+const DB_PORT = 5455;
+
+const isFree = (port: number) =>
+  new Promise<boolean>((done) => {
+    const probe = net.createServer();
+    probe.once("error", () => done(false));
+    probe.listen(port, () => probe.close(() => done(true)));
+  });
+
+async function freePort(from: number) {
+  for (let port = from; port < from + 50; port++) if (await isFree(port)) return port;
+  throw new Error(`No free port from ${from} to ${from + 50}.`);
+}
+
+const answers = async (url: string) => {
+  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 2_000 });
+  client.on("error", () => {});
+  return client.connect().then(() => client.end().then(() => true), () => false);
+};
+
+const children: ChildProcess[] = [];
+let postgres: EmbeddedPostgres | undefined;
+let stopping = false;
+
+async function stop(code: number) {
+  if (stopping) return;
+  stopping = true;
+  console.log("\nStopping…");
+  for (const child of children) child.kill("SIGTERM");
+  await Promise.race([Promise.all(children.map((c) => c.exitCode !== null || c.signalCode !== null || new Promise((done) => c.once("exit", done)))), new Promise((done) => setTimeout(done, 8_000))]);
+  await postgres?.stop().catch(() => {});
+  process.exit(code);
+}
+process.on("SIGINT", () => void stop(0));
+process.on("SIGTERM", () => void stop(0));
+
+/** Runs one of our own programs with the same Node that runs this file, so it works the same on Windows. */
+function run(name: string, args: string[], env: NodeJS.ProcessEnv) {
+  const child = spawn(process.execPath, args, { cwd: root, env, stdio: "inherit" });
+  children.push(child);
+  child.once("exit", (code) => {
+    if (stopping) return;
+    console.error(`The ${name} stopped by itself (${code}).`);
+    void stop(1);
+  });
+  return child;
+}
+
+const finished = (args: string[], env: NodeJS.ProcessEnv) =>
+  new Promise<void>((done, fail) => {
+    spawn(process.execPath, args, { cwd: root, env, stdio: ["ignore", "ignore", "inherit"] }).once("exit", (code) => (code === 0 ? done() : fail(new Error("That step didn’t finish. The reason is above."))));
+  });
+
+async function startDatabase() {
+  const url = (name: string) => `postgres://postgres:local@127.0.0.1:${DB_PORT}/${name}`;
+  // A window closed in a hurry can leave the database running. Then we just use it.
+  if (await answers(url("postgres"))) return url("holdfast");
+  if (!(await isFree(DB_PORT))) throw new Error(`Something else is using port ${DB_PORT}. Close it and try again.`);
+
+  const problems: string[] = [];
+  postgres = new EmbeddedPostgres({
+    databaseDir: folder,
+    port: DB_PORT,
+    user: "postgres",
+    password: "local",
+    persistent: true,
+    // Without this Windows picks an older alphabet, and ₹ or हिन्दी can't be saved.
+    initdbFlags: ["--encoding=UTF8", "--locale=C"],
+    postgresFlags: ["-c", "listen_addresses=127.0.0.1"],
+    onLog: () => {},
+    onError: (e) => void problems.push(String(e)),
+  });
+  try {
+    if (!existsSync(path.join(folder, "PG_VERSION"))) await postgres.initialise();
+    await postgres.start();
+  } catch (error) {
+    throw new Error(`The database didn’t start. ${error instanceof Error ? error.message : (error ?? "")}\n${problems.slice(-5).join("\n")}`);
+  }
+  const client = new pg.Client({ connectionString: url("postgres") });
+  await client.connect();
+  if (!(await client.query("select 1 from pg_database where datname = 'holdfast'")).rowCount) await client.query("create database holdfast");
+  await client.end();
+  return url("holdfast");
+}
+
+try {
+  if (process.argv.includes("fresh")) await rm(folder, { recursive: true, force: true });
+  console.log("1 of 3  Starting the database");
+  const DATABASE_URL = await startDatabase();
+  const port = await freePort(3000);
+  const APP_URL = `http://localhost:${port}`;
+  const env = { ...process.env, DATABASE_URL, APP_URL, NEXT_TELEMETRY_DISABLED: "1" };
+  await finished(["--import", "tsx", "db/migrate.ts"], env);
+
+  console.log("2 of 3  Building the website (about a minute)");
+  const next = path.join("node_modules", "next", "dist", "bin", "next");
+  await finished([next, "build"], env);
+
+  console.log("3 of 3  Starting the website and the worker\n");
+  run("website", [next, "start", "-H", "localhost", "-p", String(port)], env);
+  for (let i = 0; i < 60 && !stopping; i++) {
+    if ((await fetch(`${APP_URL}/api/health`).catch(() => undefined))?.ok) break;
+    await new Promise((done) => setTimeout(done, 500));
+  }
+  run("worker", ["--import", "tsx", "worker/index.ts"], env);
+  console.log(`\nReady. Open ${APP_URL} in your browser.\nTo stop, press Ctrl+C here.\n`);
+} catch (error) {
+  console.error(`\n${error instanceof Error ? error.message : error}`);
+  await stop(1);
+}

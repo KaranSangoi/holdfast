@@ -16,10 +16,18 @@ No account is needed. Each visitor gets a separate space, so two people testing 
 
 ## Run it on your computer
 
-You need Node 22 or newer, and Postgres.
+You need Node 22 or newer. Nothing else: it brings its own small Postgres.
 
 ```bash
 npm install
+npm run local
+```
+
+Then open the address it prints. `npm run local -- fresh` starts again with an empty database.
+
+To work on the code with your own Postgres instead:
+
+```bash
 cp .env.example .env      # then fill in DATABASE_URL
 npm run db:migrate
 npm run dev               # the website, on http://localhost:3000
@@ -27,6 +35,8 @@ npm run worker:dev        # in a second terminal: sends, retries and compares
 ```
 
 Both have to be running. Without the worker, updates are saved but not sent on.
+
+To run the tests:
 
 ```bash
 createdb holdfast_test
