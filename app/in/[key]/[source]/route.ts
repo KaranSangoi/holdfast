@@ -1,5 +1,5 @@
 import { receive, type Received } from "@/lib/ingest";
-import { SOURCES, type SourceName } from "@/lib/signatures";
+import { SOURCES, type SourceName } from "@/lib/sources";
 
 const BIGGEST = 1_000_000; // Stripe, Shopify and GitHub updates are nearly always far smaller
 

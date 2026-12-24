@@ -1,5 +1,5 @@
 import { money } from "./money";
-import type { SourceName } from "./signatures";
+import type { SourceName } from "./sources";
 
 export type Kind = "order" | "refund" | "stock" | "address" | "code" | "other";
 

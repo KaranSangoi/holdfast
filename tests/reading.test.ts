@@ -2,7 +2,8 @@ import { describe, expect, test } from "vitest";
 import { sample } from "@/lab/samples";
 import { readMessage } from "@/lib/read-message";
 import { problemWithUrl } from "@/lib/safe-http";
-import { isGenuine, signAs, type SourceName } from "@/lib/signatures";
+import { isGenuine, signAs } from "@/lib/signatures";
+import type { SourceName } from "@/lib/sources";
 
 const headers = (s: ReturnType<typeof sample>, secret = "k") => new Headers(signAs(s.source, s.externalId, s.type, s.raw, secret));
 

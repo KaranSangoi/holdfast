@@ -9,7 +9,7 @@ import { startTest, stopTest, TEST_NAMES, type TestName } from "@/lab/tests";
 import { currentWorkspace } from "@/lib/current";
 import { pool, row, rows, transaction } from "@/lib/db";
 import { problemWithUrl } from "@/lib/safe-http";
-import { type SourceName, SOURCES } from "@/lib/signatures";
+import { type SourceName, SOURCES } from "@/lib/sources";
 import { refreshStatus } from "@/lib/status";
 import { newSecret } from "@/lib/workspace";
 

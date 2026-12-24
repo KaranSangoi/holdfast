@@ -2,7 +2,7 @@ import type { Tally } from "@/engine/outages";
 import { tallyOutage } from "@/engine/outages";
 import { pool, row, rows } from "./db";
 import type { Kind } from "./read-message";
-import { SOURCE_LABEL, SOURCES, type SourceName } from "./signatures";
+import { SOURCE_LABEL, SOURCES, type SourceName } from "./sources";
 import type { Workspace } from "./workspace";
 
 /* Everything the screens show, read in one place. Dates travel as ISO text. */
@@ -62,6 +62,7 @@ export type OutageView = {
   longestWaitSeconds: number | null;
 };
 
+export type Health = { name: string; slots: Slot[]; downSeconds: number };
 export type Slot = "none" | "ok" | "slow" | "down";
 
 export type Today = {
@@ -76,13 +77,16 @@ export type Today = {
   rows: Row[];
   sent: Record<SourceName, number>;
   lastReceivedAt: string | null;
+  firstNeeds: string | null;
   everReceived: boolean;
   apps: AppView[];
   outage: OutageView | null;
-  health: { name: string; slots: Slot[] }[];
+  health: Health[];
 };
 export type Worth = { orders: number; amount: number | null; currency: string | null };
 
+/** Postgres gives us dates, the browser gets text. Doing it here means both see the same thing. */
+const asText = <T>(value: unknown) => JSON.parse(JSON.stringify(value)) as T;
 const iso = (d: Date | null) => d?.toISOString() ?? null;
 const RECENT = "coalesce(received_at, missed_at) > now() - interval '24 hours'";
 
@@ -97,7 +101,7 @@ export async function listEvents(workspaceId: string, filter: { statuses: Status
        and ($4::text is null or e.title ilike $4 or e.subtitle ilike $4 or e.external_id ilike $4 or e.email ilike $4)
        and (not $5 or e.status = any($6) or ${RECENT})
      order by ${filter.recent ? "case when e.status in ('needs', 'missed') then 0 else 1 end, " : ""}
-${filter.statuses.some((s) => s === "missed" || s === "kept") && filter.statuses.length < 3 ? "case when e.kind = 'order' then 0 else 1 end, " : ""}e.seq desc
+${filter.statuses.some((s) => s === "missed" || s === "kept") && filter.statuses.length < 3 ? "case when e.kind = 'order' then 0 else 1 end, " : ""}e.sent_at desc, e.seq desc
      limit $7`,
     [workspaceId, filter.statuses, filter.source ?? null, q, filter.recent ?? false, OPEN, filter.limit],
   );
@@ -129,10 +133,10 @@ export async function readToday(w: Workspace, ask: { tab?: Tab; source?: SourceN
   };
   const anyDown = apps.some((a) => a.state === "down");
   // Open the list on whatever matters most right now.
-  const best: Tab = counts.needs ? "needs" : counts.missed ? "missed" : anyDown && counts.waiting ? "waiting" : outage && counts.recovered ? "recovered" : "all";
+  const best: Tab = counts.missed ? "missed" : counts.needs ? "needs" : anyDown && counts.waiting ? "waiting" : outage && counts.recovered ? "recovered" : "all";
   const tab = ask.tab ?? best;
 
-  return {
+  return asText<Today>({
     now: new Date().toISOString(),
     receiverOn: w.receiver_on,
     comparing: w.compare_at !== null && w.receiver_on,
@@ -144,11 +148,12 @@ export async function readToday(w: Workspace, ask: { tab?: Tab; source?: SourceN
     rows: await listEvents(w.id, { statuses: IN_TAB[tab], source: ask.source, q: ask.q, recent: true, limit: 50 }),
     sent: Object.fromEntries(SOURCES.map((s) => [s, bySource.find((b) => b.source === s)?.n ?? 0])) as Record<SourceName, number>,
     lastReceivedAt: iso(last?.at ?? null),
+    firstNeeds: counts.needs ? ((await row<{ id: string }>("select id from events where workspace_id = $1 and status = 'needs' order by sent_at desc, seq desc limit 1", [w.id]))?.id ?? null) : null,
     everReceived: last !== undefined || byStatus.length > 0,
     apps,
     outage,
     health: await readHealth(w.id, apps),
-  };
+  });
 }
 
 const readApps = (workspaceId: string) =>
@@ -208,8 +213,9 @@ async function readHealth(workspaceId: string, apps: AppView[]) {
        where d.workspace_id = $1 and t.at > now() - interval '24 hours' group by 1, 2`,
       [workspaceId],
     ),
-    rows<{ app_id: string | null; first: number; last: number }>(
-      `select app_id, floor(extract(epoch from now() - started_at) / 1800)::int "first", greatest(0, floor(extract(epoch from now() - coalesce(ended_at, now())) / 1800))::int "last"
+    rows<{ app_id: string | null; first: number; last: number; seconds: number }>(
+      `select app_id, floor(extract(epoch from now() - started_at) / 1800)::int "first", greatest(0, floor(extract(epoch from now() - coalesce(ended_at, now())) / 1800))::int "last",
+         extract(epoch from coalesce(ended_at, now()) - greatest(started_at, now() - interval '24 hours'))::int seconds
        from outages where workspace_id = $1 and coalesce(ended_at, now()) > now() - interval '24 hours'`,
       [workspaceId],
     ),
@@ -226,7 +232,8 @@ async function readHealth(workspaceId: string, apps: AppView[]) {
       const t = traffic.find((x) => x.app_id === appId && x.slot === ago);
       return !t || t.ms === null ? "none" : t.ms > SLOW_MS ? "slow" : "ok";
     });
-  return [{ name: "Holdfast", slots: slots(null) }, ...apps.map((a) => ({ name: a.name, slots: slots(a.id) }))];
+  const health = (name: string, appId: string | null): Health => ({ name, slots: slots(appId), downSeconds: outages.filter((o) => o.app_id === appId).reduce((sum, o) => sum + o.seconds, 0) });
+  return [health("Holdfast", null), ...apps.map((a) => health(a.name, a.id))];
 }
 
 /* ------------------------------------------------------------ one update */
@@ -252,7 +259,7 @@ export async function readEvent(workspaceId: string, id: string): Promise<Detail
      from deliveries d join apps a on a.id = d.app_id where d.event_id = $1 order by a.created_at`,
     [id],
   );
-  const plain = JSON.parse(JSON.stringify({ ...e, went })) as Omit<Detail, "story">;
+  const plain = asText<Omit<Detail, "story">>({ ...e, went });
   return { ...plain, story: tellStory(plain) };
 }
 

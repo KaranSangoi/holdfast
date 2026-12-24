@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { currentWorkspace } from "@/lib/current";
-import { SOURCES, type SourceName } from "@/lib/signatures";
+import { SOURCES, type SourceName } from "@/lib/sources";
 import { listEvents, readEvent, readToday, type Status, type Tab, TABS } from "@/lib/view";
 
 const one = <T extends string>(value: string | null, allowed: readonly T[]) => (allowed.includes(value as T) ? (value as T) : undefined);

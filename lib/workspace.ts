@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { row, transaction } from "./db";
-import { SOURCES } from "./signatures";
+import { SOURCES } from "./sources";
 
 export const COOKIE = "holdfast";
 export const newKey = () => randomBytes(12).toString("base64url");

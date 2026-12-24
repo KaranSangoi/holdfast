@@ -29,9 +29,9 @@ const facts = async (run: Run) =>
     `with mine as (select source, external_id, count(*) sends, count(accepted) sent from sender_events where run_id = $1 group by 1, 2),
        ours as (select e.* from events e join mine m using (source, external_id) where e.workspace_id = $2),
        got as (select a.name, t.times from test_orders t join apps a on a.id = t.app_id join mine m using (external_id) where a.workspace_id = $2)
-     select (select count(*) from mine) asked, (select coalesce(sum(sends), 0) from mine) sends, (select coalesce(sum(sent), 0) from mine) sent,
+     select (select count(*) from mine) asked, (select coalesce(sum(sends), 0)::int from mine) sends, (select coalesce(sum(sent), 0)::int from mine) sent,
        (select count(*) from ours where received_at is not null) saved, (select count(*) from ours where received_at is null) missed,
-       (select coalesce(sum(repeats), 0) from ours) repeats, (select count(*) from ours where status = 'needs') needs,
+       (select coalesce(sum(repeats), 0)::int from ours) repeats, (select count(*) from ours where status = 'needs') needs,
        (select count(*) from got where name = 'Test store') store, (select count(*) from got where name = 'Test store' and times > 1) "storeTwice",
        (select count(*) from got where name = 'Test email') email, (select count(*) from got where name = 'Test email' and times > 1) "emailTwice",
        (select coalesce(extract(epoch from max(received_at) - min(received_at)), 0)::float from ours) seconds`,

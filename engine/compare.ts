@@ -1,7 +1,7 @@
 import { type Db, pool, row, rows, transaction } from "@/lib/db";
 import { insertEvent } from "@/lib/ingest";
 import { readMessage } from "@/lib/read-message";
-import type { SourceName } from "@/lib/signatures";
+import type { SourceName } from "@/lib/sources";
 import { makeDeliveries, refreshStatus } from "@/lib/status";
 import { count, tell } from "./messages";
 

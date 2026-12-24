@@ -1,21 +1,21 @@
 import { randomBytes, randomInt } from "node:crypto";
 import type { Kind } from "@/lib/read-message";
-import type { SourceName } from "@/lib/signatures";
+import type { SourceName } from "@/lib/sources";
 
 export type Sample = { source: SourceName; externalId: string; type: string; raw: string; email?: string; amount?: number; customer?: string };
 export type SampleKind = Exclude<Kind, "other"> | "mixed";
 
-const PEOPLE = [
-  ["Meera Nair", "14 Hill Road, Bandra West", "Mumbai", "Maharashtra", "400050"],
-  ["Aarav Shah", "8 CG Road, Navrangpura", "Ahmedabad", "Gujarat", "380009"],
-  ["Fatima Khan", "22 Banjara Hills, Road No. 3", "Hyderabad", "Telangana", "500034"],
-  ["Rohan Kulkarni", "5 Prabhat Road", "Pune", "Maharashtra", "411004"],
-  ["Ananya Iyer", "31 Cathedral Road, Gopalapuram", "Chennai", "Tamil Nadu", "600086"],
-  ["Joseph D’Souza", "9 Altinho Hill", "Panaji", "Goa", "403001"],
-  ["Simran Kaur", "17 Sector 35-C", "Chandigarh", "Chandigarh", "160035"],
-  ["Venkata Subramanian Raghunathan", "Flat 1204, Prestige Shantiniketan, Whitefield Main Road", "Bengaluru", "Karnataka", "560048"],
-  ["Priyanka Das", "3 Ballygunge Place", "Kolkata", "West Bengal", "700019"],
-  ["Imran Qureshi", "44 Hazratganj", "Lucknow", "Uttar Pradesh", "226001"],
+const FIRST = ["Meera", "Aarav", "Fatima", "Rohan", "Ananya", "Joseph", "Simran", "Priyanka", "Imran", "Kavya", "Nikhil", "Sana", "Tom", "Lakshmi", "Harpreet", "Ishita"];
+const LAST = ["Nair", "Shah", "Khan", "Kulkarni", "Iyer", "D’Souza", "Kaur", "Das", "Qureshi", "Reddy", "Bansal", "Menon", "Fernandes", "Venkataraman", "Raghunathan-Subramaniam", "Sen"];
+const HOMES = [
+  ["14 Hill Road, Bandra West", "Mumbai", "Maharashtra", "400050"],
+  ["8 CG Road, Navrangpura", "Ahmedabad", "Gujarat", "380009"],
+  ["22 Banjara Hills, Road No. 3", "Hyderabad", "Telangana", "500034"],
+  ["5 Prabhat Road", "Pune", "Maharashtra", "411004"],
+  ["31 Cathedral Road, Gopalapuram", "Chennai", "Tamil Nadu", "600086"],
+  ["9 Altinho Hill", "Panaji", "Goa", "403001"],
+  ["Flat 1204, Tower C, Prestige Shantiniketan, Whitefield Main Road", "Bengaluru", "Karnataka", "560048"],
+  ["3 Ballygunge Place", "Kolkata", "West Bengal", "700019"],
 ] as const;
 const PRODUCTS = [
   ["Handloom cotton throw", 149900],
@@ -34,13 +34,17 @@ const seconds = (d: Date) => Math.floor(d.getTime() / 1000);
 export const orderNumber = () => `#${randomInt(10_000, 99_999)}`;
 const emailOf = (name: string) => `${name.toLowerCase().replace(/[^a-z ]/g, "").split(" ").join(".")}@example.com`;
 
-export type OrderFor = { person?: (typeof PEOPLE)[number]; product?: (typeof PRODUCTS)[number]; quantity?: number };
-export const someone = () => ({ person: pick(PEOPLE), product: pick(PRODUCTS), quantity: randomInt(1, 4) });
+type Person = readonly [name: string, line1: string, city: string, state: string, postalCode: string];
+const person = (): Person => [`${pick(FIRST)} ${pick(LAST)}`, ...pick(HOMES)];
+
+export type Basket = { person: Person; product: (typeof PRODUCTS)[number]; quantity: number; delivery: number };
+/** Names and delivery charges vary enough that two random orders don't look like the same person paying twice. */
+export const someone = (): Basket => ({ person: person(), product: pick(PRODUCTS), quantity: randomInt(1, 4), delivery: randomInt(0, 300) * 100 });
 
 /** Shaped like the real thing, so the same reader and the same signature check handle both. All people are made up. */
-export function order(at = new Date(), { person = pick(PEOPLE), product = pick(PRODUCTS), quantity = 1 }: OrderFor = {}): Sample {
+export function order(at = new Date(), { person, product, quantity, delivery }: Basket = someone()): Sample {
   const [name, line1, city, state, postal_code] = person;
-  const amount = product[1] * quantity;
+  const amount = product[1] * quantity + delivery;
   const externalId = `evt_${token(24)}`;
   const type = "payment_intent.succeeded";
   const body = {
@@ -67,7 +71,7 @@ export function order(at = new Date(), { person = pick(PEOPLE), product = pick(P
 }
 
 function refund(at: Date): Sample {
-  const [name] = pick(PEOPLE);
+  const [name] = person();
   const externalId = `evt_${token(24)}`;
   const amount = pick(PRODUCTS)[1];
   const type = "charge.refunded";
@@ -85,7 +89,7 @@ function stock(at: Date): Sample {
 }
 
 function address(at: Date): Sample {
-  const [name, address1, city, province, zip] = pick(PEOPLE);
+  const [name, address1, city, province, zip] = person();
   const [first_name, ...rest] = name.split(" ");
   const type = "orders/updated";
   const body = {
@@ -109,6 +113,6 @@ function code(at: Date): Sample {
 export function sample(kind: SampleKind, at = new Date()): Sample {
   // About half of everything a store gets is orders.
   const real = kind === "mixed" ? pick(["order", "order", "order", "order", "stock", "stock", "address", "refund", "code"] as const) : kind;
-  if (real === "order") return order(at, someone());
+  if (real === "order") return order(at);
   return { refund, stock, address, code }[real](at);
 }

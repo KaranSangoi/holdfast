@@ -7,7 +7,8 @@ import { claimSlips, deliver, freeStuckSlips } from "@/engine/deliver";
 import { checkDownApps, finishOutages, labelKept } from "@/engine/outages";
 import type { Sample } from "@/lab/samples";
 import { pool, row, rows } from "@/lib/db";
-import { signAs, type SourceName } from "@/lib/signatures";
+import { signAs } from "@/lib/signatures";
+import type { SourceName } from "@/lib/sources";
 import { newKey, openWorkspace } from "@/lib/workspace";
 
 export { compare };

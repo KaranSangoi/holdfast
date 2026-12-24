@@ -1,6 +1,7 @@
 import { type Db, row, transaction } from "./db";
 import { readMessage } from "./read-message";
-import { isGenuine, type SourceName } from "./signatures";
+import { isGenuine } from "./signatures";
+import type { SourceName } from "./sources";
 import { makeDeliveries, refreshStatus } from "./status";
 
 export type Received = "saved" | "repeat" | "unreadable" | "wrong-signature" | "unknown" | "switched-off";

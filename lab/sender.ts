@@ -1,5 +1,6 @@
 import { type Db, pool, rows } from "@/lib/db";
-import { type SourceName, signAs } from "@/lib/signatures";
+import { signAs } from "@/lib/signatures";
+import type { SourceName } from "@/lib/sources";
 import type { Sample } from "./samples";
 
 export type ToSend = Sample & { at?: Date };

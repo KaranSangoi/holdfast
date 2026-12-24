@@ -1,0 +1,190 @@
+"use client";
+
+import { useState } from "react";
+import { saveAskAfter } from "@/app/actions";
+import { SOURCE_LABEL } from "@/lib/sources";
+import type { OutageView, Slot, Today } from "@/lib/view";
+import { Timeline } from "./event-detail";
+import { copy, useAct, useSay } from "./live";
+import { Button, Card, Chip, Facts, FIELD, Steps } from "./ui";
+import { between, lasting, updates, when } from "./words";
+
+export function OutageCard({ today: t, outage: o }: { today: Today; outage: OutageView }) {
+  const app = t.apps.find((a) => a.name === o.who);
+  const who = o.who ?? "Holdfast";
+  const open = !o.endedAt;
+  const { tally } = o;
+  const wait = app?.nextCheckAt ? Math.max(0, Math.round((Date.parse(app.nextCheckAt) - Date.parse(t.now)) / 1000)) : 0;
+  const items: Parameters<typeof Timeline>[0]["items"] = [{ at: o.startedAt, title: `${who} stopped ${o.who ? "answering" : ""}`.trim(), text: open ? (app?.problem ?? undefined) : undefined, tone: "red", icon: "x" }];
+  if (o.who) items.push({ at: o.startedAt, title: "We stopped sending", text: "So it isn’t hit with hundreds of tries.", tone: "amber", icon: "box" });
+  if (o.remindedAt) items.push({ at: o.remindedAt, title: "Still down after 15 minutes", text: "We told you again.", tone: "red", icon: "alert" });
+  if (open && o.who) items.push({ at: null, title: wait ? `Checking again in ${wait} s` : "Checking now", text: app?.checks ? `Checked ${app.checks} ${app.checks === 1 ? "time" : "times"} so far.` : undefined, tone: "grey", icon: "clock" });
+  if (o.endedAt) {
+    items.push({ at: o.endedAt, title: `${who} came back`, tone: "green", icon: "check" });
+    if (!o.who && !t.comparing && tally.total) items.push({ at: o.endedAt, title: "Compared lists with the senders", text: `${updates(tally.total)} never reached us.`, tone: "amber", icon: "search" });
+    if (o.finishedAt) items.push({ at: o.finishedAt, title: tally.total ? `${tally.back} recovered${tally.needs ? `, ${tally.needs} held` : ""}${tally.closed ? `, ${tally.closed} left out` : ""}` : "Nothing was missed", text: tally.total ? "Paid orders went first." : undefined, tone: "green", icon: "check" });
+    else if (t.counts.missed && !o.who) items.push({ at: null, title: "Waiting for your OK", tone: "grey", icon: "clock" });
+    else if (tally.left) items.push({ at: null, title: "Sending what was held up", text: "A few at a time, so it isn’t overloaded.", tone: "blue", icon: "send" });
+  }
+  return (
+    <Card title={`What happened to ${who}`} aside={open ? <Chip tone="red" icon="x">Down for {between(o.startedAt, t.now)}</Chip> : <Chip tone="green" icon="check">Working</Chip>}>
+      <div className="px-[18px] pt-4 pb-1">
+        <Timeline items={items} now={t.now} />
+      </div>
+    </Card>
+  );
+}
+
+/** The extra we chose to build: everyone who asks "what happened?" gets the same true answer in one paste. */
+export function Report({ today: t, outage: o }: { today: Today; outage: OutageView }) {
+  const say = useSay();
+  if (!o.endedAt || !o.finishedAt || !o.tally.total) return null;
+  const who = o.who ?? "Holdfast";
+  const { total, back, needs, closed } = o.tally;
+  const lost = total - back - needs - closed;
+  const how = o.who ? "kept safe" : "missed, then found";
+  const text = [
+    `${who} was down for ${between(o.startedAt, o.endedAt)}, from ${when(o.startedAt, t.now)} to ${when(o.endedAt, t.now)}.`,
+    `${updates(total)} ${total === 1 ? "was" : "were"} ${how}: ${o.bySource.map((s) => `${s.total} from ${SOURCE_LABEL[s.source]}`).join(", ")}.`,
+    `${back} delivered since. ${needs ? `${needs} still being checked by hand. ` : ""}${closed ? `${closed} left out on purpose. ` : ""}${lost === 0 ? "None lost." : `${lost} not accounted for.`}`,
+    o.longestWaitSeconds ? `The longest anyone waited was ${lasting(o.longestWaitSeconds * 1000)}.` : "",
+  ].filter(Boolean).join("\n");
+  return (
+    <Card title="Outage report">
+      <div className="grid gap-4 px-[18px] py-3.5">
+        <Facts
+          wide
+          items={[
+            ["Down for", between(o.startedAt, o.endedAt)],
+            ["From", `${when(o.startedAt, t.now)} to ${when(o.endedAt, t.now)}`],
+            [o.who ? "Kept safe" : "Missed", updates(total)],
+            ["Recovered", updates(back)],
+            ...(needs ? [["Held for you", updates(needs)] as [string, string]] : []),
+            ...(closed ? [["Left out", `${updates(closed)}, by you`] as [string, string]] : []),
+            ...(o.longestWaitSeconds ? [["Longest wait", lasting(o.longestWaitSeconds * 1000)] as [string, string]] : []),
+            ["Lost", String(lost)],
+          ]}
+        />
+        <Button icon="copy" onClick={() => copy(text, say, "Copied. Paste it into your team chat.")}>
+          Copy report for the team
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+export function HowWeKnow({ outage: o }: { outage: OutageView }) {
+  if (!o.bySource.length) return null;
+  const grid = "grid grid-cols-[minmax(0,1fr)_72px_88px] items-center gap-x-2 px-[18px]";
+  return (
+    <Card title="How we know">
+      <p className="px-[18px] py-3 text-soft">When Holdfast came back, we asked each sender what it had sent, and matched every update by its ID.</p>
+      <div className={`${grid} min-h-10 border-y border-line bg-head text-sm font-semibold text-soft`}>
+        <span>Sender</span>
+        <span className="text-right">Missed</span>
+        <span className="text-right">Recovered</span>
+      </div>
+      {o.bySource.map((s) => (
+        <div key={s.source} className={`${grid} min-h-[42px] border-b border-line last:border-b-0`}>
+          <span className="font-semibold">{SOURCE_LABEL[s.source]}</span>
+          <span className="text-right">{s.total}</span>
+          <span className={`text-right font-bold ${s.back === s.total ? "text-green-text" : "text-soft"}`}>{s.back}</span>
+        </div>
+      ))}
+    </Card>
+  );
+}
+
+export function NoDuplicates() {
+  const line = (title: string, text: string) => (
+    <>
+      <strong className="block">{title}</strong>
+      <span className="text-soft">{text}</span>
+    </>
+  );
+  return (
+    <Card title="How we avoid duplicates">
+      <div className="px-[18px] py-3.5">
+        <Steps
+          items={[
+            line("Same message twice?", "Its ID is already on our list, so we skip it."),
+            line("Order already in the store?", "We ask the store first, and skip it if it’s there."),
+            line("Paid twice, or typed in by hand?", "If the customer and amount match, we hold it and ask you."),
+          ]}
+        />
+      </div>
+    </Card>
+  );
+}
+
+export const ASK_AFTER: [number, string][] = [[30, "30 minutes"], [60, "1 hour"], [240, "4 hours"], [0, "Always ask me"]];
+
+export function AskFirst({ minutes, onSaved, bare }: { minutes: number; onSaved?: () => unknown; bare?: boolean }) {
+  const [value, setValue] = useState(minutes);
+  const { busy, act } = useAct(onSaved);
+  const body = (
+    <>
+      <label className="block">
+        <span className="block font-bold">Ask me first if Holdfast was down for more than</span>
+        <select
+          className={`${FIELD} mt-2 px-2.5`}
+          value={value}
+          disabled={!!busy}
+          onChange={async (e) => {
+            const next = Number(e.target.value);
+            setValue(next);
+            if (!(await act("ask", () => saveAskAfter(next)))) setValue(value);
+          }}
+        >
+          {ASK_AFTER.map(([m, label]) => (
+            <option key={m} value={m}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="mt-2 text-sm text-soft">{value ? "For anything shorter, we get missed updates back by ourselves." : "We find what was missed, then wait for you every time."}</p>
+    </>
+  );
+  return bare ? body : <Card className="px-[18px] py-3.5">{body}</Card>;
+}
+
+const BAR: Record<Slot, string> = { none: "bg-[#dde2e8]", ok: "bg-green", slow: "bg-amber", down: "bg-red" };
+
+export function Health({ today: t, wide }: { today: Today; wide?: boolean }) {
+  return (
+    <Card title="Last 24 hours" aside="Each bar is 30 minutes">
+      <div className={`grid gap-x-7 px-[18px] pt-1 pb-2 ${wide ? "md:grid-cols-2" : ""}`}>
+        {t.health.map((h) => {
+          const app = t.apps.find((a) => a.name === h.name);
+          const isDown = app ? app.state === "down" : !t.receiverOn;
+          const times = (s: Slot) => h.slots.filter((x) => x === s).length;
+          const past = h.downSeconds ? `Down for ${lasting(h.downSeconds * 1000)} in all` : times("slow") ? "Slow at times" : "";
+          const note = isDown ? `Down since ${when(app?.downSince ?? t.now, t.now)}` : past || (times("ok") ? (app?.typicalMs ? `Usually answers in ${(app.typicalMs / 1000).toFixed(app.typicalMs < 95 ? 2 : 1)} s` : "No problems") : "Nothing sent yet");
+          return (
+            <div key={h.name} className="py-2.5">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold">{h.name}</span>
+                {isDown ? <Chip tone="red" icon="x">{app ? "Down" : "Off"}</Chip> : app?.catchingUp ? <Chip tone="blue" icon="send">Catching up</Chip> : <Chip tone="green" icon="check">Working</Chip>}
+              </div>
+              <div role="img" aria-label={`${h.name}, last 24 hours: ${note}`} className="mt-2 mb-1.5 flex gap-px">
+                {h.slots.map((s, i) => (
+                  <span key={i} className={`h-6 flex-1 rounded-[2px] ${BAR[s]}`} />
+                ))}
+              </div>
+              <span className="text-sm text-soft">{note}</span>
+            </div>
+          );
+        })}
+      </div>
+      <p className="flex flex-wrap gap-x-4 gap-y-1 border-t border-line px-[18px] py-2.5 text-xs text-soft">
+        {([["ok", "Working"], ["slow", "Slow"], ["down", "Down"], ["none", "Nothing sent"]] as const).map(([s, label]) => (
+          <span key={s} className="inline-flex items-center gap-1.5">
+            <span className={`size-2.5 rounded-[2px] ${BAR[s]}`} />
+            {label}
+          </span>
+        ))}
+      </p>
+    </Card>
+  );
+}

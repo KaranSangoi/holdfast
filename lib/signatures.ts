@@ -1,8 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-
-export type SourceName = "stripe" | "shopify" | "github";
-export const SOURCES: SourceName[] = ["stripe", "shopify", "github"];
-export const SOURCE_LABEL: Record<SourceName, string> = { stripe: "Stripe", shopify: "Shopify", github: "GitHub" };
+import type { SourceName } from "./sources";
 
 const hmac = (secret: string, body: string, encoding: "hex" | "base64") =>
   createHmac("sha256", secret).update(body, "utf8").digest(encoding);
