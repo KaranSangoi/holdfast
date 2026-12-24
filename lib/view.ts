@@ -1,0 +1,300 @@
+import type { Tally } from "@/engine/outages";
+import { tallyOutage } from "@/engine/outages";
+import { pool, row, rows } from "./db";
+import type { Kind } from "./read-message";
+import { SOURCE_LABEL, SOURCES, type SourceName } from "./signatures";
+import type { Workspace } from "./workspace";
+
+/* Everything the screens show, read in one place. Dates travel as ISO text. */
+
+export type Status = "missed" | "moving" | "kept" | "needs" | "recovered" | "ok" | "closed";
+export type Tab = "needs" | "missed" | "waiting" | "recovered" | "ok" | "closed" | "all";
+export const TABS: Tab[] = ["needs", "missed", "waiting", "recovered", "ok", "closed", "all"];
+
+const IN_TAB: Record<Tab, Status[]> = {
+  needs: ["needs"],
+  missed: ["missed"],
+  waiting: ["kept", "moving"],
+  recovered: ["recovered"],
+  ok: ["ok"],
+  closed: ["closed"],
+  all: ["needs", "missed", "kept", "moving", "recovered", "ok", "closed"],
+};
+const OPEN: Status[] = ["needs", "missed", "kept", "moving"];
+
+export type Row = {
+  id: string;
+  status: Status;
+  kind: Kind;
+  title: string;
+  subtitle: string;
+  source: SourceName;
+  amount: number | null;
+  currency: string | null;
+  sentAt: string;
+  receivedAt: string | null;
+  heldFor: HeldFor | null;
+};
+export type HeldFor = "unclear" | "paid_twice" | "typed_by_hand" | "refused" | "gave_up";
+
+export type AppView = {
+  id: string;
+  name: string;
+  state: "ok" | "down";
+  catchingUp: boolean;
+  downSince: string | null;
+  problem: string | null;
+  checks: number;
+  nextCheckAt: string | null;
+  waiting: number;
+  typicalMs: number | null;
+};
+
+export type OutageView = {
+  id: string;
+  who: string | null; // null means Holdfast itself
+  startedAt: string;
+  endedAt: string | null;
+  finishedAt: string | null;
+  remindedAt: string | null;
+  tally: Tally;
+  bySource: { source: SourceName; total: number; back: number }[];
+  longestWaitSeconds: number | null;
+};
+
+export type Slot = "none" | "ok" | "slow" | "down";
+
+export type Today = {
+  now: string;
+  receiverOn: boolean;
+  comparing: boolean;
+  comparedAt: string | null;
+  askAfterMinutes: number;
+  counts: Record<Tab, number>;
+  worth: { needs: Worth; missed: Worth };
+  tab: Tab;
+  rows: Row[];
+  sent: Record<SourceName, number>;
+  lastReceivedAt: string | null;
+  everReceived: boolean;
+  apps: AppView[];
+  outage: OutageView | null;
+  health: { name: string; slots: Slot[] }[];
+};
+export type Worth = { orders: number; amount: number | null; currency: string | null };
+
+const iso = (d: Date | null) => d?.toISOString() ?? null;
+const RECENT = "coalesce(received_at, missed_at) > now() - interval '24 hours'";
+
+const ROW = `e.id, e.status, e.kind, e.title, e.subtitle, e.source, e.amount, e.currency, e.sent_at as "sentAt", e.received_at as "receivedAt",
+  (select d.held_for from deliveries d where d.event_id = e.id and d.status = 'held' order by d.created_at limit 1) as "heldFor"`;
+
+export async function listEvents(workspaceId: string, filter: { statuses: Status[]; source?: SourceName; q?: string; recent?: boolean; limit: number }): Promise<Row[]> {
+  const q = filter.q?.trim() ? `%${filter.q.trim().slice(0, 100).replace(/[\\%_]/g, "\\$&")}%` : null;
+  return rows<Row>(
+    `select ${ROW} from events e
+     where e.workspace_id = $1 and e.status = any($2) and ($3::text is null or e.source = $3)
+       and ($4::text is null or e.title ilike $4 or e.subtitle ilike $4 or e.external_id ilike $4 or e.email ilike $4)
+       and (not $5 or e.status = any($6) or ${RECENT})
+     order by ${filter.recent ? "case when e.status in ('needs', 'missed') then 0 else 1 end, " : ""}
+${filter.statuses.some((s) => s === "missed" || s === "kept") && filter.statuses.length < 3 ? "case when e.kind = 'order' then 0 else 1 end, " : ""}e.seq desc
+     limit $7`,
+    [workspaceId, filter.statuses, filter.source ?? null, q, filter.recent ?? false, OPEN, filter.limit],
+  );
+}
+
+export async function readToday(w: Workspace, ask: { tab?: Tab; source?: SourceName; q?: string }): Promise<Today> {
+  const [byStatus, bySource, last, apps, outage] = await Promise.all([
+    rows<{ status: Status; n: number; orders: number; amount: number | null; currency: string | null }>(
+      `select status, count(*) n, count(*) filter (where kind = 'order') orders,
+         case when count(distinct currency) filter (where kind = 'order') = 1 then sum(amount) filter (where kind = 'order') end amount,
+         min(currency) filter (where kind = 'order') currency
+       from events where workspace_id = $1 and (status in ('needs', 'missed', 'kept', 'moving') or ${RECENT}) group by status`,
+      [w.id],
+    ),
+    rows<{ source: SourceName; n: number }>(
+      `select source, count(*) n from events where workspace_id = $1 and (status in ('needs', 'missed', 'kept', 'moving') or ${RECENT}) group by source`,
+      [w.id],
+    ),
+    row<{ at: Date }>("select received_at at from events where workspace_id = $1 and received_at is not null order by received_at desc limit 1", [w.id]),
+    readApps(w.id),
+    readOutage(w.id),
+  ]);
+
+  const n = (s: Status) => byStatus.find((b) => b.status === s)?.n ?? 0;
+  const counts = Object.fromEntries(TABS.map((t) => [t, IN_TAB[t].reduce((sum, s) => sum + n(s), 0)])) as Record<Tab, number>;
+  const worth = (s: Status): Worth => {
+    const b = byStatus.find((x) => x.status === s);
+    return { orders: b?.orders ?? 0, amount: b?.amount ?? null, currency: b?.currency ?? null };
+  };
+  const anyDown = apps.some((a) => a.state === "down");
+  // Open the list on whatever matters most right now.
+  const best: Tab = counts.needs ? "needs" : counts.missed ? "missed" : anyDown && counts.waiting ? "waiting" : outage && counts.recovered ? "recovered" : "all";
+  const tab = ask.tab ?? best;
+
+  return {
+    now: new Date().toISOString(),
+    receiverOn: w.receiver_on,
+    comparing: w.compare_at !== null && w.receiver_on,
+    comparedAt: iso(w.compared_at),
+    askAfterMinutes: w.ask_after_minutes,
+    counts,
+    worth: { needs: worth("needs"), missed: worth("missed") },
+    tab,
+    rows: await listEvents(w.id, { statuses: IN_TAB[tab], source: ask.source, q: ask.q, recent: true, limit: 50 }),
+    sent: Object.fromEntries(SOURCES.map((s) => [s, bySource.find((b) => b.source === s)?.n ?? 0])) as Record<SourceName, number>,
+    lastReceivedAt: iso(last?.at ?? null),
+    everReceived: last !== undefined || byStatus.length > 0,
+    apps,
+    outage,
+    health: await readHealth(w.id, apps),
+  };
+}
+
+const readApps = (workspaceId: string) =>
+  rows<AppView>(
+    `select a.id, a.name, a.state, a.catching_up "catchingUp", o.started_at "downSince", a.last_problem problem, a.checks, a.next_check_at "nextCheckAt",
+       (select count(*) from deliveries d where d.app_id = a.id and d.status in ('waiting', 'sending')) waiting,
+       (select round(avg(ms)) from (select t.ms from attempts t join deliveries d on d.id = t.delivery_id where d.app_id = a.id and t.result = 'ok' order by t.id desc limit 20) x)::int "typicalMs"
+     from apps a left join outages o on o.app_id = a.id and o.ended_at is null
+     where a.workspace_id = $1 order by a.created_at`,
+    [workspaceId],
+  );
+
+/** The one outage worth talking about: still going on first, then not finished, then the latest from today. */
+async function readOutage(workspaceId: string): Promise<OutageView | null> {
+  const o = await row<{ id: string; app_id: string | null; who: string | null; started_at: Date; ended_at: Date | null; finished_at: Date | null; reminded_at: Date | null }>(
+    `select o.*, a.name who from outages o left join apps a on a.id = o.app_id
+     where o.workspace_id = $1 and (o.finished_at is null or o.finished_at > now() - interval '12 hours')
+     order by (o.app_id is null and o.ended_at is not null and o.finished_at is null) desc, (o.ended_at is null) desc, (o.finished_at is null) desc, coalesce(o.finished_at, o.started_at) desc limit 1`,
+    [workspaceId],
+  );
+  if (!o) return null;
+  const mine = o.app_id
+    ? "select distinct e.id, e.source, d.status = 'arrived' back from deliveries d join events e on e.id = d.event_id where d.outage_id = $1"
+    : "select e.id, e.source, e.status in ('recovered', 'ok') back from events e where e.outage_id = $1";
+  const [tally, bySource, wait] = await Promise.all([
+    tallyOutage(pool, o),
+    rows<{ source: SourceName; total: number; back: number }>(`select source, count(*) total, count(*) filter (where back) back from (${mine}) x group by source`, [o.id]),
+    row<{ s: number | null }>(
+      o.app_id
+        ? "select extract(epoch from max(arrived_at - created_at))::int s from deliveries where outage_id = $1 and status = 'arrived'"
+        : "select extract(epoch from max(d.arrived_at - e.sent_at))::int s from events e join deliveries d on d.event_id = e.id where e.outage_id = $1 and d.status = 'arrived'",
+      [o.id],
+    ),
+  ]);
+  return {
+    id: o.id,
+    who: o.who,
+    startedAt: o.started_at.toISOString(),
+    endedAt: iso(o.ended_at),
+    finishedAt: iso(o.finished_at),
+    remindedAt: iso(o.reminded_at),
+    tally,
+    bySource: SOURCES.flatMap((s) => bySource.find((b) => b.source === s) ?? []),
+    longestWaitSeconds: wait?.s ?? null,
+  };
+}
+
+const SLOTS = 48;
+const SLOW_MS = 2_000;
+
+/** 48 half hours. A half hour with nothing sent stays grey, because we can't say how the app was. */
+async function readHealth(workspaceId: string, apps: AppView[]) {
+  const [traffic, outages] = await Promise.all([
+    rows<{ app_id: string; slot: number; ms: number | null }>(
+      `select d.app_id, floor(extract(epoch from now() - t.at) / 1800)::int slot, avg(t.ms) filter (where t.result = 'ok')::float ms
+       from attempts t join deliveries d on d.id = t.delivery_id
+       where d.workspace_id = $1 and t.at > now() - interval '24 hours' group by 1, 2`,
+      [workspaceId],
+    ),
+    rows<{ app_id: string | null; first: number; last: number }>(
+      `select app_id, floor(extract(epoch from now() - started_at) / 1800)::int "first", greatest(0, floor(extract(epoch from now() - coalesce(ended_at, now())) / 1800))::int "last"
+       from outages where workspace_id = $1 and coalesce(ended_at, now()) > now() - interval '24 hours'`,
+      [workspaceId],
+    ),
+  ]);
+  const received = await rows<{ slot: number }>(
+    "select distinct floor(extract(epoch from now() - received_at) / 1800)::int slot from events where workspace_id = $1 and received_at > now() - interval '24 hours'",
+    [workspaceId],
+  );
+  const slots = (appId: string | null): Slot[] =>
+    Array.from({ length: SLOTS }, (_, i) => {
+      const ago = SLOTS - 1 - i;
+      if (outages.some((o) => o.app_id === appId && ago <= o.first && ago >= o.last)) return "down";
+      if (appId === null) return received.some((r) => r.slot === ago) ? "ok" : "none";
+      const t = traffic.find((x) => x.app_id === appId && x.slot === ago);
+      return !t || t.ms === null ? "none" : t.ms > SLOW_MS ? "slow" : "ok";
+    });
+  return [{ name: "Holdfast", slots: slots(null) }, ...apps.map((a) => ({ name: a.name, slots: slots(a.id) }))];
+}
+
+/* ------------------------------------------------------------ one update */
+
+export type Tone = "red" | "amber" | "blue" | "green" | "grey";
+export type Moment = { at: string; title: string; text?: string; tone: Tone; icon: "send" | "check" | "x" | "box" | "clock" | "search" | "minus" | "alert" };
+export type Try = { at: string; ms: number; result: string; status: number | null; reply: string | null };
+export type Went = { id: string; app: string; appDown: boolean; status: "waiting" | "sending" | "arrived" | "held" | "closed"; kept: boolean; heldFor: HeldFor | null; note: string | null; arrivedAt: string | null; nextAt: string; tries: Try[] };
+export type Detail = Row & { externalId: string; type: string; orderNo: string | null; details: [string, string][]; raw: string; repeats: number; missedAt: string | null; went: Went[]; story: Moment[] };
+
+type EventRecord = Omit<Detail, "went" | "story">;
+
+export async function readEvent(workspaceId: string, id: string): Promise<Detail | null> {
+  if (!/^[0-9a-f-]{36}$/.test(id)) return null;
+  const e = await row<EventRecord>(
+    `select ${ROW}, e.external_id "externalId", e.type, e.order_no "orderNo", e.details, e.raw, e.repeats, e.missed_at "missedAt" from events e where e.workspace_id = $1 and e.id = $2`,
+    [workspaceId, id],
+  );
+  if (!e) return null;
+  const went = await rows<Went>(
+    `select d.id, a.name app, a.state = 'down' "appDown", d.status, d.kept, d.held_for "heldFor", d.note, d.arrived_at "arrivedAt", d.next_at "nextAt",
+       coalesce((select jsonb_agg(jsonb_build_object('at', t.at, 'ms', t.ms, 'result', t.result, 'status', t.status_code, 'reply', t.reply) order by t.id) from attempts t where t.delivery_id = d.id), '[]') tries
+     from deliveries d join apps a on a.id = d.app_id where d.event_id = $1 order by a.created_at`,
+    [id],
+  );
+  const plain = JSON.parse(JSON.stringify({ ...e, went })) as Omit<Detail, "story">;
+  return { ...plain, story: tellStory(plain) };
+}
+
+const BEGAN: Record<Kind, string> = { order: "Customer paid", refund: "Refund made", stock: "Stock changed in Shopify", address: "Order changed in Shopify", code: "Code pushed", other: "Something happened" };
+export const seconds = (ms: number) => (ms < 950 ? `${(Math.max(ms, 10) / 1000).toFixed(ms < 95 ? 2 : 1)} s` : `${(ms / 1000).toFixed(1)} s`);
+
+function tellStory(e: Omit<Detail, "story">): Moment[] {
+  const from = SOURCE_LABEL[e.source];
+  const story: Moment[] = [{ at: e.sentAt, title: BEGAN[e.kind], tone: "grey", icon: "send" }];
+  if (e.missedAt) {
+    story.push({ at: e.sentAt, title: `${from} tried to tell us`, text: "Holdfast was down, so it never arrived.", tone: "red", icon: "x" });
+    story.push({ at: e.missedAt, title: "We found it was missing", text: `By comparing our list with ${from}’s.`, tone: "amber", icon: "search" });
+    if (e.receivedAt) story.push({ at: e.receivedAt, title: `Got it back from ${from}`, tone: "blue", icon: "send" });
+  } else if (e.receivedAt)
+    story.push({ at: e.receivedAt, title: "Saved by Holdfast", text: e.repeats ? `${from} sent it ${e.repeats} more ${e.repeats === 1 ? "time" : "times"}. We skipped ${e.repeats === 1 ? "that" : "those"}.` : undefined, tone: "green", icon: "check" });
+
+  for (const w of e.went) {
+    const failed = w.tries.filter((t) => t.result === "down" || t.result === "unclear" || t.result === "refused");
+    const last = failed.at(-1);
+    if (last)
+      story.push({
+        at: failed[0]!.at,
+        title: failed.some((t) => t.result === "refused") ? `${w.app} said no` : `${w.app} didn’t take it`,
+        text: `Tried ${failed.length === 1 ? "once" : `${failed.length} times`}. ${last.status ? `It answered with error ${last.status}.` : `${last.reply}.`}`,
+        tone: "amber",
+        icon: "clock",
+      });
+    else if (w.kept && w.status !== "arrived") story.push({ at: e.receivedAt ?? e.sentAt, title: "Kept safe", text: `${w.app} was down.`, tone: "amber", icon: "box" });
+    if (w.status === "arrived" && w.arrivedAt) {
+      const ok = w.tries.findLast((t) => t.result === "ok");
+      story.push({ at: w.arrivedAt, title: ok ? `Reached ${w.app}` : `Already in ${w.app}`, text: w.note ?? (ok ? `Accepted in ${seconds(ok.ms)}.` : undefined), tone: "green", icon: "check" });
+    }
+  }
+  story.sort((a, b) => a.at.localeCompare(b.at));
+
+  const now = new Date().toISOString();
+  for (const w of e.went) {
+    if (w.status === "held") story.push({ at: now, title: `Held before ${w.app}`, text: "Waiting for you to decide.", tone: "red", icon: "alert" });
+    if (w.status === "closed") story.push({ at: now, title: `Not sent to ${w.app}`, text: w.note ?? undefined, tone: "grey", icon: "minus" });
+    if (w.status === "waiting" || w.status === "sending")
+      story.push({ at: now, title: w.appDown ? `Goes out when ${w.app} is back` : `On its way to ${w.app}`, tone: "grey", icon: "clock" });
+  }
+  if (!e.receivedAt) story.push({ at: now, title: "Waiting for your OK", text: "It goes to your apps once you get it back.", tone: "grey", icon: "clock" });
+  return story;
+}
