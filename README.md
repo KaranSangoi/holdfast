@@ -53,16 +53,21 @@ npm run rush -- https://your-site/in/<key>/stripe <secret> 100 10
 
 ## Put it online
 
-| Part | Where | Start command | Needs |
-| --- | --- | --- | --- |
-| Database | Neon | | |
-| Website | Vercel | found by itself | `DATABASE_URL`, `APP_URL` |
-| Worker | Railway | `npm run worker` (set in `railway.json`) | `DATABASE_URL`, `APP_URL` |
+Everything runs in one [Railway](https://railway.com) project, with three parts:
 
-1. Create the Neon database. Use the pooled address for Vercel and the direct one for Railway.
-2. Import the repository in Vercel, add both settings, and deploy. `APP_URL` is the site's own address, with no slash at the end.
-3. Create a Railway service from the same repository with the same `APP_URL`. The worker sets up the tables when it starts.
-4. Open the site and press **Run all 7**.
+| Part | Start command | Settings |
+| --- | --- | --- |
+| `Postgres` | Railway's own Postgres | |
+| `web` | `npm start` | `DATABASE_URL`, `APP_URL` |
+| `worker` | `npm run worker` | `DATABASE_URL`, `APP_URL` |
+
+1. Make a project and add Postgres.
+2. Add this repository twice, once as `web` and once as `worker`, and set the start commands above. The worker needs no build, so its build command can be `echo skip`.
+3. Give `web` a public address.
+4. Add the same two settings to `web` and `worker`:
+   - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}`
+   - `APP_URL` = `https://${{web.RAILWAY_PUBLIC_DOMAIN}}`, with no slash at the end
+5. The worker sets up the tables when it starts. Open the site and press **Run all 7**.
 
 Keep all three in the same region. Every save is a trip to the database.
 
