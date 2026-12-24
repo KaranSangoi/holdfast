@@ -12,7 +12,7 @@ export function StatusChip({ status, solid }: { status: Status; solid?: boolean 
   );
 }
 
-const COLUMNS = "md:grid-cols-[116px_minmax(0,1.5fr)_minmax(0,1fr)_92px_104px]";
+const COLUMNS = "md:grid-cols-[116px_minmax(0,1.5fr)_minmax(0,1fr)_104px_96px]";
 
 type Props = {
   rows: Row[];

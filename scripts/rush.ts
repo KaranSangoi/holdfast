@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { sample } from "@/lab/samples";
 import { signAs } from "@/lib/signatures";
 
@@ -22,7 +21,7 @@ await Promise.all(
     await new Promise((r) => setTimeout(r, i * gap));
     const s = sample("order");
     const began = performance.now();
-    const reply = await fetch(address, { method: "POST", body: s.raw, headers: signAs("stripe", randomUUID(), s.type, s.raw, secret) }).catch(() => undefined);
+    const reply = await fetch(address, { method: "POST", body: s.raw, headers: signAs("stripe", s.externalId, s.type, s.raw, secret) }).catch(() => undefined);
     times.push(performance.now() - began);
     const key = reply ? `${reply.status} ${await reply.text()}` : "no answer";
     answers[key] = (answers[key] ?? 0) + 1;

@@ -41,6 +41,8 @@ const server = http.createServer((request, response) => {
 });
 
 export async function setUp() {
+  // These tests empty the database, so they only run on one that's clearly for tests.
+  if (!/test/.test(new URL(process.env.DATABASE_URL!).pathname)) throw new Error("The test database needs “test” in its name.");
   await migrate();
   await new Promise<void>((done) => server.listen(4555, "127.0.0.1", done));
   if ((server.address() as AddressInfo).port !== 4555) throw new Error("port");

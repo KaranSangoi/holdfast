@@ -62,9 +62,9 @@ export function TryItOut() {
       </PageHead>
       <div className="grid gap-3 sm:gap-[18px]">
         <Banner {...labBanner(lab, store, email, !!running, (name, mode) => act("switch", () => switchApp(name, mode)), () => act("switch", () => switchHoldfast(true)))} />
-        <div className="grid items-start gap-3 sm:gap-[18px] lg:grid-cols-[minmax(320px,400px)_minmax(0,1fr)]">
+        <div className="grid items-start gap-3 sm:gap-[18px] lg:grid-cols-[minmax(300px,360px)_minmax(0,1fr)]">
           <Card
-            title="Seven things that go wrong"
+            title="What can go wrong"
             aside={
               running ? (
                 <Button className="min-h-11" disabled={!!busy} onClick={() => act("stop", stopTests)}>
@@ -104,7 +104,7 @@ export function TryItOut() {
                       </div>
                     </div>
                     {!on && (
-                      <Button kind={run?.passed || lab.runningAll ? "plain" : "main"} aria-label={`Run: ${title}`} className="min-w-[72px]" disabled={locked} onClick={() => act(id, () => runTest(id))}>
+                      <Button aria-label={`Run: ${title}`} className="min-w-[72px]" disabled={locked} onClick={() => act(id, () => runTest(id))}>
                         {run && run.passed !== null ? "Again" : "Run"}
                       </Button>
                     )}
@@ -116,12 +116,12 @@ export function TryItOut() {
 
           <div className="grid min-w-0 gap-3 sm:gap-[18px]">
             <Card title="Do it yourself" aside={running ? "The running test is using the switches" : undefined}>
-              <div className="grid gap-3 p-[18px] xl:grid-cols-[minmax(0,1fr)_22px_minmax(0,1fr)_22px_minmax(0,1.15fr)] xl:items-center">
+              <div className="grid gap-3 p-[18px] xl:grid-cols-[minmax(0,1fr)_22px_minmax(0,0.95fr)_22px_minmax(0,1.3fr)] xl:items-center">
                 <div className="grid gap-2.5 rounded-lg border border-line p-3.5">
                   <label className="grid gap-1.5">
                     <span className="font-semibold">Send</span>
                     <select value={kind} onChange={(e) => setKind(e.target.value as SampleKind)} className={`${FIELD} px-2.5`}>
-                      <option value="mixed">A mix of everything</option>
+                      <option value="mixed">A mix</option>
                       <option value="order">Paid orders</option>
                       <option value="refund">Refunds</option>
                       <option value="stock">Stock changes</option>
@@ -134,7 +134,7 @@ export function TryItOut() {
                     Send {many}
                   </Button>
                   <Button kind="quiet" className="text-sm" disabled={!!busy || !lab.canRepeat} onClick={() => act("repeat", repeatLast)}>
-                    Repeat the last one
+                    Repeat last
                   </Button>
                 </div>
                 <Arrow broken={!lab.receiverOn} />
@@ -243,7 +243,7 @@ function TestAppCard({ app: a, onMode, disabled }: { app: LabApp; onMode: (m: Mo
   return (
     <div className={`rounded-lg px-3.5 pt-3 pb-3.5 ${down ? "border-2 border-red bg-[#fff8f6]" : "border border-line"}`}>
       <div className="mb-2 flex min-h-[26px] items-center justify-between gap-2">
-        <span className="font-semibold">{a.name}</span>
+        <span className="font-semibold whitespace-nowrap">{a.name}</span>
         {down ? <Chip tone="red" icon="x" solid>Down</Chip> : a.mode === "slow" ? <Chip tone="amber" icon="clock">Slow</Chip> : <Chip tone="green" icon="check">Working</Chip>}
       </div>
       <Seg label={`${a.name} behaviour`} value={a.mode} options={[["ok", "Working"], ["slow", "Slow"], ["down", "Down"]]} onPick={onMode} disabled={disabled} />

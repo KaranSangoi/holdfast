@@ -18,6 +18,13 @@ const WHERE: Record<SourceCard["name"], string> = {
   github: "In your GitHub project, open Settings, then Webhooks, and add this address. Choose application/json, and paste the secret below into its Secret box.",
 };
 
+/** What each sender does on its own when we can't be reached. Said plainly, because it decides how safe a real gap is. */
+const IF_WE_ARE_DOWN: Record<SourceCard["name"], string> = {
+  stripe: "If Holdfast is down, Stripe keeps trying by itself for up to 3 days.",
+  shopify: "If Holdfast is down, Shopify keeps trying by itself for a few hours.",
+  github: "If Holdfast is down, GitHub doesn’t try again by itself. You’d send those again from its Webhooks page.",
+};
+
 export function ConnectionsPage({ data }: { data: Connections }) {
   const ready = useReady();
   const router = useRouter();
@@ -198,7 +205,9 @@ function Source({ source: s, now, onChange }: { source: SourceCard; now: string;
             )}
           </Field>
         </form>
-        {s.name !== "github" && <p className="text-sm text-soft">The test sender uses the same secret, so Try it out keeps working after you change it.</p>}
+        <p className="text-sm text-soft">
+          {IF_WE_ARE_DOWN[s.name]} Reading {name}’s own list to find missed updates isn’t connected yet. The test sender shows how that works.
+        </p>
       </Fold>
     </div>
   );

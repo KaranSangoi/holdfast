@@ -117,7 +117,7 @@ export function EventDetail({ event: e, now, onClose, onChange }: { event: Detai
           </h2>
           <span>{amount(e.amount, e.currency)}</span>
         </div>
-        <p className="mt-1 text-soft">
+        <p className="mt-1 text-soft [overflow-wrap:anywhere]">
           {e.subtitle}, from {SOURCE_LABEL[e.source]}
         </p>
         {e.status === "missed" && (

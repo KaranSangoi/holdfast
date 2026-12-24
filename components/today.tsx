@@ -113,7 +113,7 @@ export function Today({ first }: { first: TodayData }) {
           <>
             <RouteStrip today={t} />
             <div className="grid items-start gap-3 sm:gap-[18px] lg:grid-cols-[minmax(0,1fr)_minmax(340px,384px)]">
-              <div className="grid min-w-0 gap-3 sm:gap-[18px]">
+              <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:gap-[18px]">
                 <section aria-label="Updates" className="overflow-hidden rounded-lg border border-line bg-white">
                   <div className="flex [scrollbar-width:none] overflow-x-auto border-b border-line px-1.5">
                     {tabs.map(([key, look]) => (
@@ -168,7 +168,7 @@ export function Today({ first }: { first: TodayData }) {
                 </section>
                 {outage && <Health today={t} wide />}
               </div>
-              <div className="grid min-w-0 gap-3 sm:gap-[18px]">
+              <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:gap-[18px]">
                 <SidePanel open={!!id} label="Update details">
                   {shownEvent ? <EventDetail event={shownEvent} now={t.now} onClose={close} onChange={refresh} /> : <DetailWaiting gone={data.event === null && event === null} onClose={close} />}
                 </SidePanel>

@@ -14,6 +14,9 @@ const isPrivate = (address: string) => {
   return inner ? blocked.check(inner, "ipv4") : blocked.check(address, net.isIPv6(address) ? "ipv6" : "ipv4");
 };
 
+/** Test apps are saved as a path on our own site. */
+export const fullAddress = (value: string) => (value.startsWith("/") ? new URL(value, process.env.APP_URL).toString() : value);
+
 /** Our own address is always fine: the test apps live there. */
 const isOurs = (url: URL) => !!process.env.APP_URL && url.origin === new URL(process.env.APP_URL).origin;
 
@@ -51,7 +54,8 @@ const guardedLookup: net.LookupFunction = (host, options, done) =>
     done(null, list[0]!.address, list[0]!.family);
   });
 
-export function send(address: string, init: { method: "GET" | "POST"; headers?: Record<string, string>; body?: string; timeoutMs: number }): Promise<Reply> {
+export function send(to: string, init: { method: "GET" | "POST"; headers?: Record<string, string>; body?: string; timeoutMs: number }): Promise<Reply> {
+  const address = fullAddress(to);
   const start = performance.now();
   const ms = () => Math.round(performance.now() - start);
   const problem = problemWithUrl(address);

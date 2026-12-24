@@ -1,6 +1,6 @@
 import { type Db, row, rows, transaction } from "@/lib/db";
 import { money } from "@/lib/money";
-import { type Reply, send } from "@/lib/safe-http";
+import { fullAddress, type Reply, send } from "@/lib/safe-http";
 import { signForApp } from "@/lib/signatures";
 import { refreshStatus } from "@/lib/status";
 import { appIsBack, noteFailure } from "./outages";
@@ -166,7 +166,7 @@ async function findTwin(slip: Slip) {
 
 /** Asks the app "do you already have this order?" Undefined means no, so go ahead and send. */
 async function askAboutOrder(slip: Slip): Promise<Outcome | undefined> {
-  const url = new URL(slip.lookup_url!);
+  const url = new URL(fullAddress(slip.lookup_url!));
   url.searchParams.set("id", slip.external_id);
   if (slip.order_no) url.searchParams.set("order", slip.order_no);
   if (slip.email) url.searchParams.set("email", slip.email);

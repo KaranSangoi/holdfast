@@ -36,7 +36,8 @@ type Runner = Parameters<Parameters<typeof transaction>[0]>[0];
 
 async function addTestApp(db: Runner, workspaceId: string, name: string, { makesOrders }: { makesOrders: boolean }) {
   const id = crypto.randomUUID();
-  const url = new URL(`/api/test-app/${id}`, process.env.APP_URL).toString();
+  // No site name in front: the test apps move along when Holdfast gets a new address.
+  const url = `/api/test-app/${id}`;
   await db.query(
     `insert into apps (id, workspace_id, name, url, secret, lookup_url, makes_orders, skips_repeats, test_mode, check_seconds, created_at)
      values ($1, $2, $3, $4, $5, $6, $7, true, 'ok', 2, clock_timestamp())`,

@@ -20,7 +20,7 @@ export type Message = {
 
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : {});
-const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 300) : typeof v === "number" ? String(v) : undefined);
+const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.replaceAll("\0", "").trim().slice(0, 300) || undefined : typeof v === "number" ? String(v) : undefined);
 const int = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && Math.abs(v) <= 2_000_000_000 ? v : undefined);
 
 const address = (v: unknown) => {

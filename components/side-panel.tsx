@@ -36,7 +36,7 @@ export function SidePanel({ open, label, children }: { open: boolean; label: str
   }, [open]);
   if (!open) return null;
   return (
-    <div role="region" aria-label={label} className="fixed inset-0 z-20 overflow-y-auto bg-white lg:static lg:z-auto lg:overflow-visible lg:bg-transparent">
+    <div role="region" aria-label={label} className="fixed inset-0 z-20 overflow-y-auto bg-white min-w-0 lg:static lg:z-auto lg:overflow-visible lg:bg-transparent">
       {children}
     </div>
   );
