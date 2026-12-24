@@ -62,14 +62,20 @@ export type OutageView = {
   longestWaitSeconds: number | null;
   times: number; // how many times it dropped before it was over
   downSeconds: number;
-  otherOutages: number; // other ones in the last 24 hours that held something up
 };
+
+export type PastOutage = { id: string; who: string | null; startedAt: string; endedAt: string | null; downSeconds: number; total: number; back: number; needs: number; isNew: boolean };
+
+/** How many days back the page looks. 0 means everything. */
+export type Days = 1 | 7 | 30 | 0;
+export const DAYS: Days[] = [1, 7, 30, 0];
 
 export type Health = { name: string; slots: Slot[]; downSeconds: number };
 export type Slot = "none" | "ok" | "slow" | "down";
 
 export type Today = {
   now: string;
+  days: Days;
   receiverOn: boolean;
   comparing: boolean;
   comparedAt: string | null;
@@ -83,7 +89,10 @@ export type Today = {
   firstNeeds: string | null;
   everReceived: boolean;
   apps: AppView[];
-  outage: OutageView | null;
+  outage: OutageView | null; // the one that matters now
+  picked: OutageView | null; // an older one someone opened
+  past: PastOutage[];
+  away: { outages: number; recovered: number }; // over, but nobody has said they saw it
   health: Health[];
 };
 export type Worth = { orders: number; amount: number | null; currency: string | null };
@@ -91,41 +100,45 @@ export type Worth = { orders: number; amount: number | null; currency: string | 
 /** Postgres gives us dates, the browser gets text. Doing it here means both see the same thing. */
 const asText = <T>(value: unknown) => JSON.parse(JSON.stringify(value)) as T;
 const iso = (d: Date | null) => d?.toISOString() ?? null;
-const RECENT = "coalesce(received_at, missed_at) > now() - interval '24 hours'";
+const since = (param: string) => `(${param}::int = 0 or coalesce(received_at, missed_at) > now() - make_interval(days => ${param}::int))`;
 
 const ROW = `e.id, e.status, e.kind, e.title, e.subtitle, e.source, e.amount, e.currency, e.sent_at as "sentAt", e.received_at as "receivedAt",
   (select d.held_for from deliveries d where d.event_id = e.id and d.status = 'held' order by d.created_at limit 1) as "heldFor"`;
 
-export async function listEvents(workspaceId: string, filter: { statuses: Status[]; source?: SourceName; q?: string; recent?: boolean; limit: number }): Promise<Row[]> {
+export async function listEvents(workspaceId: string, filter: { statuses: Status[]; source?: SourceName; q?: string; days?: Days; limit: number }): Promise<Row[]> {
   const q = filter.q?.trim() ? `%${filter.q.trim().slice(0, 100).replace(/[\\%_]/g, "\\$&")}%` : null;
   return rows<Row>(
     `select ${ROW} from events e
      where e.workspace_id = $1 and e.status = any($2) and ($3::text is null or e.source = $3)
        and ($4::text is null or e.title ilike $4 or e.subtitle ilike $4 or e.external_id ilike $4 or e.email ilike $4)
-       and (not $5 or e.status = any($6) or ${RECENT})
-     order by ${filter.recent ? "case when e.status in ('needs', 'missed') then 0 else 1 end, " : ""}
+       and (e.status = any($6) or ${since("$5")})
+     order by ${filter.days !== undefined ? "case when e.status in ('needs', 'missed') then 0 else 1 end, " : ""}
 ${filter.statuses.some((s) => s === "missed" || s === "kept") && filter.statuses.length < 3 ? "case when e.kind = 'order' then 0 else 1 end, " : ""}e.sent_at desc, e.seq desc
      limit $7`,
-    [workspaceId, filter.statuses, filter.source ?? null, q, filter.recent ?? false, OPEN, filter.limit],
+    [workspaceId, filter.statuses, filter.source ?? null, q, filter.days ?? 0, OPEN, filter.limit],
   );
 }
 
-export async function readToday(w: Workspace, ask: { tab?: Tab; source?: SourceName; q?: string }): Promise<Today> {
-  const [byStatus, bySource, last, apps, outage] = await Promise.all([
+export async function readToday(w: Workspace, ask: { tab?: Tab; source?: SourceName; q?: string; days?: Days; outage?: string }): Promise<Today> {
+  const days = ask.days ?? (await daysNeeded(w.id));
+  const [byStatus, bySource, last, apps, outage, picked, past, away] = await Promise.all([
     rows<{ status: Status; n: number; orders: number; amount: number | null; currency: string | null }>(
       `select status, count(*) n, count(*) filter (where kind = 'order') orders,
          case when count(distinct currency) filter (where kind = 'order') = 1 then sum(amount) filter (where kind = 'order') end amount,
          min(currency) filter (where kind = 'order') currency
-       from events where workspace_id = $1 and (status in ('needs', 'missed', 'kept', 'moving') or ${RECENT}) group by status`,
-      [w.id],
+       from events where workspace_id = $1 and (status in ('needs', 'missed', 'kept', 'moving') or ${since("$2")}) group by status`,
+      [w.id, days],
     ),
     rows<{ source: SourceName; n: number }>(
-      `select source, count(*) n from events where workspace_id = $1 and (status in ('needs', 'missed', 'kept', 'moving') or ${RECENT}) group by source`,
-      [w.id],
+      `select source, count(*) n from events where workspace_id = $1 and (status in ('needs', 'missed', 'kept', 'moving') or ${since("$2")}) group by source`,
+      [w.id, days],
     ),
     row<{ at: Date }>("select received_at at from events where workspace_id = $1 and received_at is not null order by received_at desc limit 1", [w.id]),
     readApps(w.id),
     readOutage(w.id),
+    ask.outage ? readOutage(w.id, ask.outage) : null,
+    readPast(w.id),
+    readAway(w.id),
   ]);
 
   const n = (s: Status) => byStatus.find((b) => b.status === s)?.n ?? 0;
@@ -141,6 +154,7 @@ export async function readToday(w: Workspace, ask: { tab?: Tab; source?: SourceN
 
   return asText<Today>({
     now: new Date().toISOString(),
+    days,
     receiverOn: w.receiver_on,
     comparing: w.compare_at !== null && w.receiver_on,
     comparedAt: iso(w.compared_at),
@@ -148,14 +162,17 @@ export async function readToday(w: Workspace, ask: { tab?: Tab; source?: SourceN
     counts,
     worth: { needs: worth("needs"), missed: worth("missed") },
     tab,
-    rows: await listEvents(w.id, { statuses: IN_TAB[tab], source: ask.source, q: ask.q, recent: true, limit: tab === "missed" || tab === "needs" || ask.q ? 50 : 12 }),
+    rows: await listEvents(w.id, { statuses: IN_TAB[tab], source: ask.source, q: ask.q, days, limit: tab === "missed" || tab === "needs" || ask.q ? 50 : 12 }),
     sent: Object.fromEntries(SOURCES.map((s) => [s, bySource.find((b) => b.source === s)?.n ?? 0])) as Record<SourceName, number>,
     lastReceivedAt: iso(last?.at ?? null),
     firstNeeds: counts.needs ? ((await row<{ id: string }>("select id from events where workspace_id = $1 and status = 'needs' order by sent_at desc, seq desc limit 1", [w.id]))?.id ?? null) : null,
     everReceived: last !== undefined || byStatus.length > 0,
     apps,
     outage,
-    health: await readHealth(w.id, apps),
+    picked,
+    past,
+    away: away!,
+    health: await readHealth(w.id, apps, days),
   });
 }
 
@@ -169,18 +186,45 @@ const readApps = (workspaceId: string) =>
     [workspaceId],
   );
 
+/** A week, or longer when an outage nobody has seen yet goes back further. So a long weekend hides nothing. */
+async function daysNeeded(workspaceId: string): Promise<Days> {
+  const oldest = await row<{ days: number | null }>("select extract(epoch from now() - min(started_at)) / 86400 days from outages where workspace_id = $1 and (seen_at is null or finished_at is null)", [workspaceId]);
+  const needed = Number(oldest?.days ?? 0);
+  return needed < 6.9 ? 7 : needed < 29.9 ? 30 : 0;
+}
+
+const readAway = (workspaceId: string) =>
+  row<Today["away"]>(
+    `with o as (select id from outages where workspace_id = $1 and finished_at is not null and seen_at is null),
+       touched as (select event_id id, outage_id from deliveries where outage_id in (select id from o) union select id, outage_id from events where outage_id in (select id from o))
+     select (select count(distinct outage_id) from touched) outages,
+       (select count(distinct e.id) from touched t join events e on e.id = t.id where e.status in ('recovered', 'ok')) recovered`,
+    [workspaceId],
+  );
+
+const readPast = (workspaceId: string) =>
+  rows<PastOutage>(
+    `select o.id, a.name who, o.started_at "startedAt", o.ended_at "endedAt", ${DOWN_SECONDS} "downSeconds",
+       d.total + e.total total, d.back + e.back back, d.needs + e.needs needs, o.finished_at is not null and o.seen_at is null "isNew"
+     from outages o left join apps a on a.id = o.app_id
+     cross join lateral (select count(*) total, count(*) filter (where status = 'arrived') back, count(*) filter (where status = 'held') needs from deliveries x where x.outage_id = o.id) d
+     cross join lateral (select count(*) total, count(*) filter (where status in ('recovered', 'ok')) back, count(*) filter (where status = 'needs') needs from events x where x.outage_id = o.id) e
+     where o.workspace_id = $1 order by o.started_at desc limit 20`,
+    [workspaceId],
+  );
+
 /** Only the time it was really down. Working spells in between don't count. */
 const DOWN_SECONDS = "(o.down_before + extract(epoch from coalesce(o.ended_at, now()) - coalesce(o.resumed_at, o.started_at)))::int";
 
-/** The one outage worth talking about: still going on first, then not finished, then the latest from today. */
-async function readOutage(workspaceId: string): Promise<OutageView | null> {
-  const o = await row<{ id: string; app_id: string | null; who: string | null; started_at: Date; ended_at: Date | null; finished_at: Date | null; reminded_at: Date | null; times: number; seconds: number; others: number }>(
+/** One outage in full: the one asked for, or else the one worth talking about. Still going on comes first, then not finished, then the latest nobody has seen. */
+async function readOutage(workspaceId: string, id?: string): Promise<OutageView | null> {
+  const o = await row<{ id: string; app_id: string | null; who: string | null; started_at: Date; ended_at: Date | null; finished_at: Date | null; reminded_at: Date | null; times: number; seconds: number }>(
     `select o.*, a.name who, ${DOWN_SECONDS} seconds,
        (select count(*) from outages x where x.workspace_id = $1 and x.id <> o.id and x.started_at > now() - interval '24 hours'
           and (exists (select 1 from deliveries d where d.outage_id = x.id) or exists (select 1 from events e where e.outage_id = x.id))) others from outages o left join apps a on a.id = o.app_id
-     where o.workspace_id = $1 and (o.finished_at is null or o.finished_at > now() - interval '12 hours')
+     where o.workspace_id = $1 and case when $2::uuid is null then o.finished_at is null or o.seen_at is null else o.id = $2 end
      order by (o.app_id is null and o.ended_at is not null and o.finished_at is null) desc, (o.ended_at is null) desc, (o.finished_at is null) desc, coalesce(o.finished_at, o.started_at) desc limit 1`,
-    [workspaceId],
+    [workspaceId, id ?? null],
   );
   if (!o) return null;
   const mine = o.app_id
@@ -208,31 +252,32 @@ async function readOutage(workspaceId: string): Promise<OutageView | null> {
     longestWaitSeconds: wait?.s ?? null,
     times: o.times,
     downSeconds: o.seconds,
-    otherOutages: o.others,
   };
 }
 
 const SLOTS = 48;
 const SLOW_MS = 2_000;
 
-/** 48 half hours. A half hour with nothing sent stays grey, because we can't say how the app was. */
-async function readHealth(workspaceId: string, apps: AppView[]) {
+/** 48 bars over the chosen time. A bar with nothing sent stays grey, because we can't say how the app was. */
+async function readHealth(workspaceId: string, apps: AppView[], days: Days) {
+  const span = (days || 30) * 86_400;
+  const slot = span / SLOTS;
   const [traffic, outages] = await Promise.all([
     rows<{ app_id: string; slot: number; ms: number | null }>(
-      `select d.app_id, floor(extract(epoch from now() - t.at) / 1800)::int slot, avg(t.ms) filter (where t.result = 'ok')::float ms
+      `select d.app_id, floor(extract(epoch from now() - t.at) / ${slot})::int slot, avg(t.ms) filter (where t.result = 'ok')::float ms
        from attempts t join deliveries d on d.id = t.delivery_id
-       where d.workspace_id = $1 and t.at > now() - interval '24 hours' group by 1, 2`,
+       where d.workspace_id = $1 and t.at > now() - interval '${span} seconds' group by 1, 2`,
       [workspaceId],
     ),
     rows<{ app_id: string | null; first: number; last: number; seconds: number }>(
-      `select app_id, floor(extract(epoch from now() - started_at) / 1800)::int "first", greatest(0, floor(extract(epoch from now() - coalesce(ended_at, now())) / 1800))::int "last",
-         least(86400, ${DOWN_SECONDS}) seconds
-       from outages o where workspace_id = $1 and coalesce(ended_at, now()) > now() - interval '24 hours'`,
+      `select app_id, floor(extract(epoch from now() - started_at) / ${slot})::int "first", greatest(0, floor(extract(epoch from now() - coalesce(ended_at, now())) / ${slot}))::int "last",
+         least(${span}, ${DOWN_SECONDS}) seconds
+       from outages o where workspace_id = $1 and coalesce(ended_at, now()) > now() - interval '${span} seconds'`,
       [workspaceId],
     ),
   ]);
   const received = await rows<{ slot: number }>(
-    "select distinct floor(extract(epoch from now() - received_at) / 1800)::int slot from events where workspace_id = $1 and received_at > now() - interval '24 hours'",
+    `select distinct floor(extract(epoch from now() - received_at) / ${slot})::int slot from events where workspace_id = $1 and received_at > now() - interval '${span} seconds'`,
     [workspaceId],
   );
   const slots = (appId: string | null): Slot[] =>

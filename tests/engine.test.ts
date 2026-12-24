@@ -5,7 +5,8 @@ import { setReceiver } from "@/lab/controls";
 import { order, sample, someone } from "@/lab/samples";
 import { queue } from "@/lab/sender";
 import { pool, row, transaction } from "@/lib/db";
-import { readEvent } from "@/lib/view";
+import { readEvent, readToday } from "@/lib/view";
+import { openWorkspace } from "@/lib/workspace";
 import { arrive, compare, messages, setUp, slip, space, statuses, tearDown, turn, turnUntil } from "./helpers";
 
 beforeAll(setUp);
@@ -263,5 +264,47 @@ describe("when Holdfast itself was down", () => {
     await compare(id);
     expect((await row<{ n: number }>("select count(*) n from events"))!.n).toBe(1);
     expect(await messages(id)).toEqual([]);
+  });
+});
+
+describe("looking days later", () => {
+  /** Moves everything that happened back in time, as if nobody had opened the page since. */
+  async function daysPass(id: string, days: number) {
+    const back = `- interval '${days} days'`;
+    await pool.query(`update events set sent_at = sent_at ${back}, received_at = received_at ${back}, missed_at = missed_at ${back} where workspace_id = $1`, [id]);
+    await pool.query(`update outages set started_at = started_at ${back}, ended_at = ended_at ${back}, finished_at = finished_at ${back} where workspace_id = $1`, [id]);
+  }
+
+  test.each([[1, 7], [4, 7], [12, 30], [60, 0]])("an outage from %i days ago is still at the top, with its updates", async (ago, shows) => {
+    const { id, apps } = await space("store");
+    apps.store!.answer = () => 503;
+    for (const s of many(8)) await arrive(id, s);
+    await turnUntil(async () => (await statuses(id)).kept === 8);
+    apps.store!.answer = () => 200;
+    await turnUntil(async () => (await statuses(id)).recovered === 8);
+    await turn();
+    await daysPass(id, ago);
+
+    const page = await readToday(await openWorkspace(id), {});
+    expect(page.days).toBe(shows);
+    expect(page.away).toEqual({ outages: 1, recovered: 8 });
+    expect(page.counts.recovered).toBe(8);
+    expect(page.outage!.tally.back).toBe(8);
+
+    // Once someone has seen it, it moves to the list of past ones and can still be opened.
+    await pool.query("update outages set seen_at = now() where workspace_id = $1", [id]);
+    const after = await readToday(await openWorkspace(id), { outage: page.outage!.id });
+    expect(after.outage).toBeNull();
+    expect(after.past).toHaveLength(1);
+    expect(after.picked!.tally.back).toBe(8);
+  });
+
+  test("something waiting for a decision never drops off, however old", async () => {
+    const { id, apps } = await space("store");
+    apps.store!.answer = () => 422;
+    await arrive(id, sample("order"));
+    for (let i = 0; i < 5; i++) await turn();
+    await daysPass(id, 90);
+    expect((await readToday(await openWorkspace(id), { days: 1 })).counts.needs).toBe(1);
   });
 });

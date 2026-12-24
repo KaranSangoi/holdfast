@@ -148,7 +148,7 @@ export const TESTS: Record<TestName, Step[]> = {
     pause(3),
     turn(STORE, "ok"),
     until((f) => f.store + f.needs === f.asked),
-    judge((f) => ({ passed: f.needs === 2 && f.storeTwice === 0, result: `${f.store} recovered. ${f.needs} may be double orders, so they’re held for you on Today.` })),
+    judge((f) => ({ passed: f.needs === 2 && f.storeTwice === 0, result: `${f.store} recovered. ${f.needs} may be double orders, so they’re held for you on Overview.` })),
   ],
   "long-outage": [
     async (run) => {
@@ -165,7 +165,7 @@ export const TESTS: Record<TestName, Step[]> = {
     until((f) => f.missed === f.asked || everywhere(f)),
     judge((f) =>
       f.missed === f.asked
-        ? { passed: f.store === 0, result: `Found all ${f.missed}. Nothing was sent without asking. Go to Today and get them back.` }
+        ? { passed: f.store === 0, result: `Found all ${f.missed}. Nothing was sent without asking. Go to Overview and get them back.` }
         : { passed: onceEach(f), result: `Found all ${f.asked} and got them back by itself, because you told it to wait longer before asking.` },
     ),
   ],

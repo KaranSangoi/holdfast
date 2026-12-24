@@ -1,7 +1,7 @@
 import { SOURCE_LABEL } from "@/lib/sources";
 import type { Row, Status } from "@/lib/view";
 import { Chip } from "./ui";
-import { amount, STATUS, when, WHY } from "./words";
+import { amount, clock, dayOf, STATUS, WHY } from "./words";
 
 export function StatusChip({ status, solid }: { status: Status; solid?: boolean }) {
   const [label, tone, icon] = STATUS[status];
@@ -70,7 +70,10 @@ export function EventList({ rows, now, openId, onOpen, picked, onPick, timeLabel
               </span>
               <span className={`text-sm max-md:hidden ${r.heldFor ? "font-semibold text-red-text" : "text-soft"}`}>{r.heldFor && needs ? WHY[r.heldFor] : SOURCE_LABEL[r.source]}</span>
               <span className="text-right font-semibold">{amount(r.amount, r.currency)}</span>
-              <span className="text-right text-sm text-soft max-md:order-4">{when(r.sentAt, now)}</span>
+              <span className="text-right text-sm text-soft max-md:order-4">
+                {clock(r.sentAt)}
+                {dayOf(r.sentAt, now) && <span className="block">{dayOf(r.sentAt, now)}</span>}
+              </span>
             </button>
           </li>
         ))}

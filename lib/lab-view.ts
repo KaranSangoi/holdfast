@@ -5,8 +5,12 @@ import type { Status } from "./view";
 import { type News, readNews } from "./news";
 import type { Workspace } from "./workspace";
 
+export type LabShow = "all" | "last" | "needs" | "missed" | "waiting" | "recovered";
+export const LAB_SHOWS: LabShow[] = ["all", "last", "needs", "missed", "waiting", "recovered"];
+const STATUSES: Record<LabShow, Status[] | null> = { all: null, last: null, needs: ["needs"], missed: ["missed"], waiting: ["kept", "moving"], recovered: ["recovered"] };
+
 export type LabSlip = "arrived" | "recovered" | "kept" | "moving" | "held" | "closed" | "missed" | "none";
-export type LabRow = { id: string; title: string; subtitle: string; amount: number | null; currency: string | null; status: Status; store: LabSlip; email: LabSlip };
+export type LabRow = { id: string; title: string; subtitle: string; amount: number | null; currency: string | null; status: Status; store: LabSlip; email: LabSlip; sentAt: string; mine: boolean };
 export type LabApp = { name: "Test store" | "Test email"; mode: Mode; state: "ok" | "down"; arrived: number; kept: number; moving: number; held: number };
 export type LabRun = { test: TestName; running: boolean; passed: boolean | null; result: string | null; seconds: number };
 export type Lab = {
@@ -23,6 +27,7 @@ export type Lab = {
   runningAll: boolean;
   canRepeat: boolean;
   rows: LabRow[];
+  counts: Record<LabShow, number>;
   last: LastSend | null; // what you sent by hand, unless a test ran after it
   news: News | null;
 };
@@ -76,9 +81,9 @@ async function readLastSend(workspaceId: string): Promise<(LastSend & { id: numb
   return { ...facts!, id: send.id, kind: send.kind, again: send.again, at: send.at.toISOString() };
 }
 
-export async function readLab(w: Workspace): Promise<Lab> {
+export async function readLab(w: Workspace, ask: { show: LabShow; limit: number } = { show: "all", limit: 20 }): Promise<Lab> {
   const last = await readLastSend(w.id);
-  const [news, totals, repeats, apps, runs, shown] = await Promise.all([
+  const [news, totals, repeats, apps, runs, shown, byStatus] = await Promise.all([
     readNews(w.id),
     row<{ queued: number; sent: number; saved: number; missed: number; unsaved: number }>(
       `with mine as (select source, external_id, bool_or(sent_at is not null) sent, bool_or(accepted is not null) done from sender_events where workspace_id = $1 group by 1, 2)
@@ -99,12 +104,17 @@ export async function readLab(w: Workspace): Promise<Lab> {
        from lab_runs where workspace_id = $1 order by test, id desc`,
       [w.id],
     ),
-    // After you press Send, only those. Otherwise what still needs attention first, then the newest.
+    // Straight from the database, newest first. The ones you just sent are marked.
     rows<LabRow>(
-      `select e.id, e.title, e.subtitle, e.amount, e.currency, e.status, ${SLIP("Test store")} store, ${SLIP("Test email")} email
-       from events e where e.workspace_id = $1 and exists (select 1 from sender_events s where s.workspace_id = $1 and s.external_id = e.external_id and ($2::bigint is null or s.send_id = $2))
-       order by case e.status when 'needs' then 0 when 'missed' then 1 when 'kept' then 2 when 'moving' then 3 else 4 end, e.seq desc limit 12`,
-      [w.id, last?.id ?? null],
+      `select e.id, e.title, e.subtitle, e.amount, e.currency, e.status, e.sent_at "sentAt", coalesce(s.mine, false) mine, ${SLIP("Test store")} store, ${SLIP("Test email")} email
+       from events e join (select source, external_id, bool_or(send_id = $2) mine from sender_events where workspace_id = $1 group by 1, 2) s using (source, external_id)
+       where e.workspace_id = $1 and ($3::text[] is null or e.status = any($3)) and (not $4 or s.mine)
+       order by e.seq desc limit $5`,
+      [w.id, last?.id ?? null, STATUSES[ask.show], ask.show === "last", ask.limit],
+    ),
+    rows<{ status: Status; n: number }>(
+      "select status, count(*) n from events e where workspace_id = $1 and exists (select 1 from sender_events s where s.workspace_id = $1 and s.source = e.source and s.external_id = e.external_id) group by 1",
+      [w.id],
     ),
   ]);
   return {
@@ -117,6 +127,9 @@ export async function readLab(w: Workspace): Promise<Lab> {
     runningAll: runs.some((r) => r.running && r.run_next),
     canRepeat: totals!.saved > 0,
     rows: shown,
+    counts: Object.fromEntries(
+      LAB_SHOWS.map((show) => [show, show === "last" ? (last ? last.saved + last.missed : 0) : byStatus.filter((b) => STATUSES[show]?.includes(b.status) ?? true).reduce((sum, b) => sum + b.n, 0)]),
+    ) as Record<LabShow, number>,
     last,
     news,
   };

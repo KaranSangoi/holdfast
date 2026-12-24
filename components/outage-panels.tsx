@@ -6,8 +6,8 @@ import { SOURCE_LABEL } from "@/lib/sources";
 import type { OutageView, Slot, Today } from "@/lib/view";
 import { Timeline } from "./event-detail";
 import { copy, useAct, useSay } from "./live";
-import { Button, Card, Chip, Facts, FIELD, Steps } from "./ui";
-import { clockWithSeconds, lasting, updates, wasDown, when } from "./words";
+import { Button, Card, Chip, Facts, FIELD, Icon, Steps } from "./ui";
+import { clockWithSeconds, dayOf, lasting, PERIOD, updates, wasDown, when } from "./words";
 
 export function OutageCard({ today: t, outage: o }: { today: Today; outage: OutageView }) {
   const app = t.apps.find((a) => a.name === o.who);
@@ -58,7 +58,7 @@ export function Report({ today: t, outage: o }: { today: Today; outage: OutageVi
           wide
           items={[
             ["Down for", `${lasting(o.downSeconds * 1000)}${o.times > 1 ? `, in ${o.times} drops` : ""}`],
-            ["When", short ? `${clockWithSeconds(o.startedAt)} to ${clockWithSeconds(o.endedAt)}` : `${when(o.startedAt, t.now)} to ${when(o.endedAt, t.now)}`],
+            ["When", short ? `${dayOf(o.startedAt, t.now) ? `${dayOf(o.startedAt, t.now)}, ` : ""}${clockWithSeconds(o.startedAt)} to ${clockWithSeconds(o.endedAt)}` : `${when(o.startedAt, t.now)} to ${when(o.endedAt, t.now)}`],
             [o.who ? "Kept safe" : "Missed", updates(total)],
             ["Recovered", updates(back)],
             ...(needs ? [["Held for you", updates(needs)] as [string, string]] : []),
@@ -119,6 +119,44 @@ export function NoDuplicates() {
   );
 }
 
+/** Every outage stays findable, so a question on Monday about Friday night still has an answer. */
+export function PastOutages({ today: t, openId, onOpen }: { today: Today; openId?: string; onOpen: (id: string | null) => void }) {
+  const [all, setAll] = useState(false);
+  if (!t.past.length) return null;
+  const shown = all ? t.past : t.past.slice(0, 5);
+  return (
+    <Card title="Outages" aside="Newest first">
+      <ul>
+        {shown.map((o) => {
+          const on = openId === o.id;
+          const what = !o.endedAt ? "Still down" : o.total ? `${o.back.toLocaleString("en-IN")} recovered${o.needs ? `, ${o.needs} held` : ""}` : "Nothing held up";
+          return (
+            <li key={o.id} className="border-b border-line last:border-b-0">
+              <button type="button" aria-expanded={on} onClick={() => onOpen(on ? null : o.id)} className={`flex min-h-[58px] w-full items-center gap-3 px-[18px] py-2 text-left -outline-offset-2 ${on ? "bg-pick" : "hover:bg-head"}`}>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-semibold">
+                    {o.who ?? "Holdfast"}, {lasting(o.downSeconds * 1000)}
+                  </span>
+                  <span className="block text-sm text-soft">
+                    {when(o.startedAt, t.now)}. {what}.
+                  </span>
+                </span>
+                {!o.endedAt ? <Chip tone="red" icon="x">Down</Chip> : o.isNew ? <Chip tone="blue" icon="alert">New</Chip> : null}
+                <Icon name="next" className="text-soft" />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {t.past.length > 5 && (
+        <button type="button" onClick={() => setAll(!all)} className="min-h-11 w-full border-t border-line bg-head px-[18px] text-left text-sm font-semibold">
+          {all ? "Show the last 5" : `Show all ${t.past.length === 20 ? "of the last 20" : t.past.length}`}
+        </button>
+      )}
+    </Card>
+  );
+}
+
 export const ASK_AFTER: [number, string][] = [[30, "30 minutes"], [60, "1 hour"], [240, "4 hours"], [0, "Always ask me"]];
 
 export function AskFirst({ minutes, onSaved, bare }: { minutes: number; onSaved?: () => unknown; bare?: boolean }) {
@@ -155,7 +193,7 @@ const BAR: Record<Slot, string> = { none: "bg-[#dde2e8]", ok: "bg-green", slow: 
 
 export function Health({ today: t, wide }: { today: Today; wide?: boolean }) {
   return (
-    <Card title="Last 24 hours" aside="Each bar is 30 minutes">
+    <Card title={PERIOD[t.days || 30]} aside={`Each bar is ${lasting(((t.days || 30) * 86_400_000) / 48)}`}>
       <div className={`grid gap-x-7 px-[18px] pt-1 pb-2 ${wide ? "md:grid-cols-2" : ""}`}>
         {t.health.map((h) => {
           const app = t.apps.find((a) => a.name === h.name);
@@ -169,7 +207,7 @@ export function Health({ today: t, wide }: { today: Today; wide?: boolean }) {
                 <span className="font-semibold">{h.name}</span>
                 {isDown ? <Chip tone="red" icon="x">{app ? "Down" : "Off"}</Chip> : app?.catchingUp ? <Chip tone="blue" icon="send">Catching up</Chip> : <Chip tone="green" icon="check">Working</Chip>}
               </div>
-              <div role="img" aria-label={`${h.name}, last 24 hours: ${note}`} className="mt-2 mb-1.5 flex gap-px">
+              <div role="img" aria-label={`${h.name}, ${PERIOD[t.days || 30].toLowerCase()}: ${note}`} className="mt-2 mb-1.5 flex gap-px">
                 {h.slots.map((s, i) => (
                   <span key={i} className={`h-6 flex-1 rounded-[2px] ${BAR[s]}`} />
                 ))}

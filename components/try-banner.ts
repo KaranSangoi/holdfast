@@ -1,6 +1,6 @@
 import type { Lab, LabApp, LastSend } from "@/lib/lab-view";
 import type { BannerContent } from "./banner";
-import { count, lasting } from "./words";
+import { lasting } from "./words";
 
 const NOUN: Record<string, [one: string, many: string]> = {
   mixed: ["update", "updates"],
@@ -11,7 +11,6 @@ const NOUN: Record<string, [one: string, many: string]> = {
   code: ["code push", "code pushes"],
 };
 const noun = (s: LastSend, n = s.total) => (NOUN[s.kind] ?? NOUN.mixed!)[n === 1 ? 0 : 1];
-export const theSent = (s: LastSend) => (s.again ? "the last one again" : count(s.total, noun(s, 1), noun(s, 2)));
 
 type Said = Omit<BannerContent, "actions"> & { turnOn?: "Holdfast" | LabApp["name"] };
 
@@ -27,7 +26,7 @@ export function lastSendBanner(s: LastSend, lab: Lab, store: LabApp, email: LabA
       ? { tone: "red", loud: true, icon: "alert", title: `Holdfast is off. ${yours} never arrived.`, text: "The sender still has its own list. Turn Holdfast back on and we’ll find what’s missing.", turnOn: "Holdfast" }
       : { tone: "red", loud: true, icon: "alert", title: "Holdfast is off. Nothing can reach it.", text: "Send something now, then turn it back on and see if it’s found.", turnOn: "Holdfast" };
   if (lab.comparing || (s.unsaved && !s.missed)) return { tone: "blue", icon: "search", title: "Holdfast is back. Finding what it missed.", text: "Comparing our list with the sender’s, ID by ID." };
-  if (s.missed) return { tone: "amber", loud: true, icon: "search", title: `Holdfast is back and found ${s.missed === s.total ? all.toLowerCase() : `${s.missed} it missed`}.`, text: "You asked to be asked first. Open Today and press Get back." };
+  if (s.missed) return { tone: "amber", loud: true, icon: "search", title: `Holdfast is back and found ${s.missed === s.total ? all.toLowerCase() : `${s.missed} it missed`}.`, text: "You asked to be asked first. Open Overview and press Get back." };
 
   const down = store.mode === "down" ? store : email.mode === "down" ? email : null;
   if (down) {
@@ -55,7 +54,7 @@ export function lastSendBanner(s: LastSend, lab: Lab, store: LabApp, email: LabA
       text: `Test store has ${s.store.arrived} of ${s.total}, Test email has ${s.email.arrived} of ${s.total}.`,
       progress: (s.store.arrived + s.email.arrived + held) / (s.total * 2),
     };
-  if (held) return { tone: "red", loud: true, icon: "alert", title: `${arrived} arrived. ${held} ${held === 1 ? "needs" : "need"} you.`, text: "They may be double orders, so we held them. Open Today to decide." };
+  if (held) return { tone: "red", loud: true, icon: "alert", title: `${arrived} arrived. ${held} ${held === 1 ? "needs" : "need"} you.`, text: "They may be double orders, so we held them. Open Overview to decide." };
 
   const clean = s.twice ? `${s.twice} went out twice.` : "None lost, none sent twice.";
   if (s.found) return { tone: "green", icon: "check", title: `Holdfast is back. ${all} arrived.`, text: `It missed ${s.found === s.total ? (one ? "it" : "them") : s.found} while it was off, then found and delivered ${s.found === 1 ? "it" : "them"} by itself. ${clean}` };

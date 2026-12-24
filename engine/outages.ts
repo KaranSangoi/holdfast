@@ -23,7 +23,7 @@ export async function noteFailure(appId: string, why: string) {
     // Otherwise one bad spell turns into several reports, each with only part of the numbers.
     const again = await row<{ id: string }>(
       `update outages set times = times + 1, down_before = down_before + extract(epoch from ended_at - coalesce(resumed_at, started_at))::int,
-         resumed_at = $2, ended_at = null, finished_at = null, reminded_at = null
+         resumed_at = $2, ended_at = null, finished_at = null, reminded_at = null, seen_at = null
        where id = (select id from outages where app_id = $1 order by started_at desc limit 1)
          and ended_at is not null and (finished_at is null or ended_at > now() - interval '${SAME_OUTAGE_SECONDS} seconds') returning id`,
       [appId, app.failing_since],

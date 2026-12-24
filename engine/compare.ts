@@ -56,7 +56,7 @@ export async function compare(workspaceId: string, sender: SenderList = testSend
 
     const minutes = Number(outage?.minutes ?? 0);
     const askFirst = workspace.ask_after_minutes === 0 || minutes > workspace.ask_after_minutes;
-    if (askFirst) await tell(db, workspaceId, "red", `Holdfast was down and missed ${count(found.length, "update")}. We found them all. Open Today to get them back.`);
+    if (askFirst) await tell(db, workspaceId, "red", `Holdfast was down and missed ${count(found.length, "update")}. We found them all. Open Overview to get them back.`);
     else await getBack(db, workspaceId, found);
   });
 }

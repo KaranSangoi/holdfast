@@ -5,7 +5,7 @@ import { Today } from "@/components/today";
 import { currentWorkspace } from "@/lib/current";
 import { readToday } from "@/lib/view";
 
-export const metadata: Metadata = { title: "Today" };
+export const metadata: Metadata = { title: "Overview" };
 
 async function Loaded() {
   return <Today first={await readToday(await currentWorkspace(), {})} />;
@@ -13,7 +13,7 @@ async function Loaded() {
 
 export default function Page() {
   return (
-    <Suspense fallback={<Skeleton title="Today" />}>
+    <Suspense fallback={<Skeleton title="Overview" />}>
       <Loaded />
     </Suspense>
   );

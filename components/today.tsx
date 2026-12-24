@@ -1,23 +1,23 @@
 "use client";
 
 import Link from "next/link";
-import { useDeferredValue, useState } from "react";
-import { checkNow, getMissedBack, switchHoldfast } from "@/app/actions";
+import { useDeferredValue, useRef, useState } from "react";
+import { checkNow, getMissedBack, gotIt, switchHoldfast } from "@/app/actions";
 import { SOURCE_LABEL, SOURCES, type SourceName } from "@/lib/sources";
 import type { News } from "@/lib/news";
-import type { Detail, Tab, Today as TodayData } from "@/lib/view";
+import type { Days, Detail, Tab, Today as TodayData } from "@/lib/view";
 import { Banner, ResultPair } from "./banner";
 import { EventDetail } from "./event-detail";
 import { EventList } from "./event-list";
 import { copy, useAct, useLive, useNews, useReady, useSay } from "./live";
-import { AskFirst, Health, HowWeKnow, NoDuplicates, OutageCard, Report } from "./outage-panels";
+import { AskFirst, Health, HowWeKnow, NoDuplicates, OutageCard, PastOutages, Report } from "./outage-panels";
 import { RouteStrip } from "./route-strip";
 import { PageHead } from "./shell";
 import { SidePanel, useOpenEvent } from "./side-panel";
 import { Skeleton } from "./skeleton";
 import { bannerFor, type Does } from "./today-banner";
 import { Button, Empty, FIELD, Icon } from "./ui";
-import { between, clock, today as dayAndTime, updates, wasDown, wholeDay, worth } from "./words";
+import { between, clock, PERIOD, today as dayAndTime, updates, wasDown, worth } from "./words";
 
 const TAB_LABEL: Record<Tab, string> = { needs: "Needs you", missed: "Missed", waiting: "Kept safe", recovered: "Recovered", ok: "On time", closed: "Closed", all: "All" };
 const NOTHING: Record<Tab, [string, string]> = {
@@ -35,6 +35,9 @@ export function Today({ first }: { first: TodayData }) {
   const [typed, setTyped] = useState("");
   const [source, setSource] = useState<SourceName | "">("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [days, setDays] = useState<Days | null>(null);
+  const [past, setPast] = useState<string | null>(null);
+  const side = useRef<HTMLDivElement>(null);
   const { id, open, close } = useOpenEvent();
   const q = useDeferredValue(typed);
   const ready = useReady();
@@ -45,18 +48,22 @@ export function Today({ first }: { first: TodayData }) {
   if (q.trim()) query.set("q", q.trim());
   if (source) query.set("source", source);
   if (id) query.set("event", id);
+  if (days !== null) query.set("days", String(days));
+  if (past) query.set("outage", past);
   const { data, lostAt, refresh } = useLive<{ today: TodayData; event: Detail | null; news?: News | null }>(`/api/today?${query}`, 2_000, { today: first, event: null });
   const { busy, act } = useAct(refresh);
   useNews(data?.news);
-  if (!ready || !data) return <Skeleton title="Today" />;
+  if (!ready || !data) return <Skeleton title="Overview" />;
 
   const { today: t, event } = data;
   const shownEvent = id && event?.id === id ? event : null;
   const { outage, counts } = t;
   const banner = bannerFor(t);
   const settled = t.receiverOn && !t.comparing && !counts.missed && !t.apps.some((a) => a.state === "down");
-  const split = settled && !!outage?.finishedAt && outage.tally.back > 0 && counts.needs > 0;
-  const isEmpty = counts.all === 0;
+  const split = settled && !!outage?.finishedAt && t.away.recovered > 0 && counts.needs > 0;
+  const isEmpty = !t.everReceived;
+  // An older one that someone opened from the list, or else the one that matters now.
+  const shown = past ? t.picked : outage;
   const goTo = (next: Tab) => {
     setTab(next);
     setPicked(new Set());
@@ -72,6 +79,7 @@ export function Today({ first }: { first: TodayData }) {
     checkNow: () => act("checkNow", checkNow),
     turnOn: () => act("turnOn", async () => ((await switchHoldfast(true)).ok ? { ok: true, text: "Holdfast is back on." } : { ok: false, text: "A test is using the switches. Stop it on Try it out first." })),
     showNeeds: openNeeds,
+    gotIt: () => act("gotIt", gotIt),
     copyNote: () => {
       const down = t.apps.filter((a) => a.state === "down");
       const text = down.map((a) => `${a.name} has been down since ${clock(a.downSince ?? t.now)} (${between(a.downSince ?? t.now, t.now)}). ${a.problem ?? ""}. ${updates(a.waiting)} kept safe, and will be sent when it’s back.`.replace(" . ", " ")).join("\n");
@@ -94,12 +102,25 @@ export function Today({ first }: { first: TodayData }) {
 
   return (
     <>
-      <PageHead title="Today" note={dayAndTime(t.now)} lostAt={lostAt} />
+      <PageHead title="Overview" note={dayAndTime(t.now)} lostAt={lostAt}>
+        {!isEmpty && (
+          <label className="flex items-center gap-2 sm:ml-auto">
+            <span className="text-soft">Show</span>
+            <select value={t.days} onChange={(e) => setDays(Number(e.target.value) as Days)} className={`${FIELD} w-auto px-2.5 font-semibold`}>
+              {([1, 7, 30, 0] as const).map((d) => (
+                <option key={d} value={d}>
+                  {PERIOD[d]}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </PageHead>
       <div className="grid gap-3 sm:gap-[18px]">
         {split ? (
           <ResultPair
-            recovered={outage.tally.back}
-            recoveredText={`${outage.who ? `${wasDown(outage, t.now)} We sent these when it came back.` : "We got these back from the senders, and your apps have them now."}${wholeDay(outage, counts.recovered)}`}
+            recovered={t.away.recovered}
+            recoveredText={t.away.outages > 1 ? `From ${t.away.outages} outages, all over now. Your apps have them.` : outage.who ? `${wasDown(outage, t.now)} We sent these when it came back.` : "We got these back from the senders, and your apps have them now."}
             needs={counts.needs}
             needsText={`${t.worth.needs.orders ? `${t.worth.needs.orders === 1 ? "A paid order" : "Paid orders"}${worth(t.worth.needs)}. ` : ""}Held so nothing is created twice.`}
             onRecovered={() => goTo("recovered")}
@@ -168,26 +189,36 @@ export function Today({ first }: { first: TodayData }) {
                     </p>
                   )}
                 </section>
-                {outage && <Health today={t} wide />}
+                {shown && <Health today={t} wide />}
               </div>
-              <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:gap-[18px]">
+              <div ref={side} className="grid min-w-0 scroll-mt-3 grid-cols-[minmax(0,1fr)] gap-3 sm:gap-[18px]">
                 <SidePanel open={!!id} label="Update details">
                   {shownEvent ? <EventDetail event={shownEvent} now={t.now} onClose={close} onChange={refresh} /> : <DetailWaiting gone={data.event === null && event === null} onClose={close} />}
                 </SidePanel>
-                {!id && outage && (
+                {!id && shown && (
                   <>
-                    <Report today={t} outage={outage} />
-                    <OutageCard today={t} outage={outage} />
-                    {!outage.who && !t.comparing && (
+                    <Report today={t} outage={shown} />
+                    <OutageCard today={t} outage={shown} />
+                    {!shown.who && !t.comparing && (
                       <>
-                        <HowWeKnow outage={outage} />
+                        <HowWeKnow outage={shown} />
                         <NoDuplicates />
                         <AskFirst minutes={t.askAfterMinutes} onSaved={refresh} />
                       </>
                     )}
                   </>
                 )}
-                {!id && !outage && <Health today={t} />}
+                {!id && !shown && <Health today={t} />}
+                {!id && (
+                  <PastOutages
+                    today={t}
+                    openId={shown?.id}
+                    onOpen={(next) => {
+                      setPast(next);
+                      if (next) side.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+                    }}
+                  />
+                )}
               </div>
             </div>
           </>

@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { currentWorkspace } from "@/lib/current";
 import { readNews } from "@/lib/news";
 import { SOURCES, type SourceName } from "@/lib/sources";
-import { listEvents, readEvent, readToday, type Status, type Tab, TABS } from "@/lib/view";
+import { DAYS, type Days, listEvents, readEvent, readToday, type Status, type Tab, TABS } from "@/lib/view";
 
 const one = <T extends string>(value: string | null, allowed: readonly T[]) => (allowed.includes(value as T) ? (value as T) : undefined);
 const STATUSES: Status[] = ["needs", "missed", "kept", "moving", "recovered", "ok", "closed"];
@@ -21,5 +21,7 @@ export async function GET(request: NextRequest) {
     const found = await listEvents(workspace.id, { statuses: status ? [status] : STATUSES, source, q, limit: limit + 1 });
     return Response.json({ rows: found.slice(0, limit), more: found.length > limit, event, news });
   }
-  return Response.json({ today: await readToday(workspace, { tab: one<Tab>(p.get("tab"), TABS), source, q }), event, news });
+  const days = p.get("days") === null ? undefined : DAYS.find((d) => d === Number(p.get("days"))) as Days | undefined;
+  const outage = /^[0-9a-f-]{36}$/.test(p.get("outage") ?? "") ? p.get("outage")! : undefined;
+  return Response.json({ today: await readToday(workspace, { tab: one<Tab>(p.get("tab"), TABS), source, q, days, outage }), event, news });
 }

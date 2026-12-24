@@ -1,5 +1,5 @@
 import { money } from "@/lib/money";
-import type { HeldFor, OutageView, Status, Tone, Worth } from "@/lib/view";
+import type { Days, HeldFor, OutageView, Status, Tone, Worth } from "@/lib/view";
 import type { IconName } from "./ui";
 
 export const STATUS: Record<Status, [label: string, tone: Tone, icon: IconName]> = {
@@ -46,12 +46,20 @@ export function wasDown(o: OutageView, now: string) {
   const who = o.who ?? "Holdfast";
   const long = lasting(o.downSeconds * 1000);
   const [from, to] = [when(o.startedAt, now), when(o.endedAt ?? now, now)];
-  const during = from === to ? `at ${from}` : null;
+  const during = from === to ? `${dayOf(o.startedAt, now) ? "on" : "at"} ${from}` : null;
   return o.times > 1 ? `${who} dropped ${o.times === 2 ? "twice" : `${o.times} times`} ${during ?? `between ${from} and ${to}`}, down for ${long} in all.` : `${who} was down for ${long}${during ? ` ${during}` : `, from ${from} to ${to}`}.`;
 }
 
-/** The big number is about one outage and the tab counts the whole day, so say how they fit together. */
-export const wholeDay = (o: OutageView, recovered: number) => (o.otherOutages && recovered > o.tally.back ? ` With ${count(o.otherOutages, "other outage")} today, that’s ${recovered.toLocaleString("en-IN")} recovered.` : "");
+export const PERIOD: Record<Days, string> = { 1: "Last 24 hours", 7: "Last 7 days", 30: "Last 30 days", 0: "Everything" };
+export const inPeriod = (d: Days) => (d ? `in the ${PERIOD[d].toLowerCase()}` : "so far");
+
+const date = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short" });
+/** The day, for a list where the time alone would be read as today. Empty when it is today. */
+export function dayOf(at: string, now: string) {
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((midnight(new Date(now)) - midnight(new Date(at))) / 86_400_000);
+  return days === 0 ? "" : days === 1 ? "Yesterday" : date.format(new Date(at));
+}
 
 export const between = (from: string, to: string) => lasting(Date.parse(to) - Date.parse(from));
 

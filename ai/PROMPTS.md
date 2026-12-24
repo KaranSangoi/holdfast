@@ -38,3 +38,10 @@ _Karan: check these against the chat, put back the shortened parts, and add the 
 | 30 | yes - but during automated recover we check by ids - so manuall and auto doesnt duplicate something. also if you say this doesnt need click then whats the use of riya? | The duplicate checks, and what only a person can decide |
 | 31 | cool go ahead | Final design |
 | 32 | I think yes - and finish it today it self - what ever apis will be needed ask me and keep placeholder - and finish all coding till then non stop | The code |
+| 33 | can you check if my email and borwser … can be used for all things needed | Checked existing accounts. Planned to host everything in one place |
+| 34 | can i test on local first? | One command that runs everything on a laptop |
+| 35 | please do everything yourself | A start file for Windows |
+| 36 | i made my store down - sent 10 paid orders … no such notificatons came up … test updates below didnt create 10 paid orders or anything! | The test page now says what became of what you just sent, and messages pop up |
+| 37 | see issue? | Numbers that didn't match. An app that keeps dropping is now one outage |
+| 38 | check now | Everything sent during one outage is counted together |
+| 39 | but why try t out shows just the last pressed event row? … maybe we can add flters. also make sure today has whole data shown - because what if server was down before midnight 12 and dev saw other day? | Newest 20 with filters. Outages stay on top until seen, and past ones can be opened |

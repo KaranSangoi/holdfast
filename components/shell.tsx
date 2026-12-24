@@ -8,7 +8,7 @@ import { ToastContext } from "./live";
 import { Icon, type IconName } from "./ui";
 
 const PAGES: [href: string, label: string, short: string, icon: IconName][] = [
-  ["/", "Today", "Today", "home"],
+  ["/", "Overview", "Overview", "home"],
   ["/updates", "All updates", "Updates", "list"],
   ["/connections", "Connections", "Connect", "plug"],
   ["/try", "Try it out", "Try it", "flask"],

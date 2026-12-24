@@ -1,11 +1,11 @@
 import type { Today } from "@/lib/view";
 import type { BannerContent } from "./banner";
-import { between, clock, count, lasting, updates, wasDown, wholeDay, worth } from "./words";
+import { between, clock, count, lasting, updates, inPeriod, wasDown, worth } from "./words";
 
 const RED_AFTER_MS = 15 * 60_000;
 const orders = (n: number) => count(n, "paid order");
 
-export type Does = "getBack" | "checkNow" | "copyNote" | "turnOn" | "showNeeds";
+export type Does = "getBack" | "checkNow" | "copyNote" | "turnOn" | "showNeeds" | "gotIt";
 
 /** Picks the single most important thing to say. The order of these lines is the order of urgency. */
 export function bannerFor(t: Today): Omit<BannerContent, "actions"> & { does?: { label: string; what: Does; second?: boolean }[] } {
@@ -50,16 +50,19 @@ export function bannerFor(t: Today): Omit<BannerContent, "actions"> & { does?: {
 
   if (outage?.finishedAt && outage.endedAt) {
     const was = wasDown(outage, t.now);
-    const { back, closed, total } = outage.tally;
-    if (!total) return { tone: "green", icon: "check", title: "Back to normal. Nothing was missed.", text: was };
-    return { tone: "green", icon: "check", title: `${updates(back)} recovered. Nothing needs you.`, text: `${was} ${outage.who ? "We sent what we’d kept when it came back." : "We found what was missed and got it back."}${closed ? ` You left out ${closed}.` : ""}${wholeDay(outage, counts.recovered)}` };
+    const { closed } = outage.tally;
+    const { outages, recovered } = t.away;
+    const does = [{ label: "Got it", what: "gotIt" as const, second: true }];
+    if (!outages) return { tone: "green", icon: "check", title: "Back to normal. Nothing was missed.", text: was, does };
+    if (outages > 1) return { tone: "green", icon: "check", title: `${updates(recovered)} recovered since you last checked`, text: `${outages} outages, all over, and nothing needs you. The latest: ${was}`, does };
+    return { tone: "green", icon: "check", title: `${updates(recovered)} recovered. Nothing needs you.`, text: `${was} ${outage.who ? "We sent what we’d kept when it came back." : "We found what was missed and got it back."}${closed ? ` You left out ${closed}.` : ""}`, does };
   }
 
   if (!counts.all)
     return t.everReceived
-      ? { tone: "grey", icon: "clock", title: "Nothing came in today", text: "That’s fine if your store was quiet. If it wasn’t, check that the senders have the right address in Connections." }
+      ? { tone: "grey", icon: "clock", title: `Nothing came in ${inPeriod(t.days)}`, text: "That’s fine if your store was quiet. If it wasn’t, check that the senders have the right address in Connections." }
       : { tone: "grey", icon: "flask", title: "Nothing has come in yet", text: "Send some made-up orders to see how it works, or connect Stripe, Shopify or GitHub." };
-  if (counts.waiting) return { tone: "green", icon: "check", title: "Everything is arriving", text: `${updates(counts.all)} in the last 24 hours. ${counts.waiting.toLocaleString("en-IN")} on the way right now.` };
+  if (counts.waiting) return { tone: "green", icon: "check", title: "Everything is arriving", text: `${updates(counts.all)} ${inPeriod(t.days)}. ${counts.waiting.toLocaleString("en-IN")} on the way right now.` };
   const last = t.lastReceivedAt ? ` The last one came ${between(t.lastReceivedAt, t.now)} ago.` : "";
-  return { tone: "green", icon: "check", title: "Everything is arriving", text: `All ${updates(counts.all)} from the last 24 hours are dealt with.${last}` };
+  return { tone: "green", icon: "check", title: "Everything is arriving", text: `${updates(counts.all)} ${inPeriod(t.days)}, all dealt with.${last}` };
 }

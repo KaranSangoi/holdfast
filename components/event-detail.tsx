@@ -7,7 +7,7 @@ import type { Detail, HeldFor, Moment, Try, Went } from "@/lib/view";
 import { StatusChip } from "./event-list";
 import { copy, useAct, useSay } from "./live";
 import { Button, Chip, Facts, Icon, Steps, TINT } from "./ui";
-import { amount, clockWithSeconds, when, WHY } from "./words";
+import { amount, clock, clockWithSeconds, dayOf, WHY } from "./words";
 
 type Answer = { label: string; does: "send" | "leave" | "there" };
 type Advice = { steps: string[]; answers: [Answer, Answer] };
@@ -46,7 +46,9 @@ export function Timeline({ items, now }: { items: (Omit<Moment, "at"> & { at: st
             <span className="block font-semibold">{m.title}</span>
             {m.text && <span className="block text-sm text-soft [overflow-wrap:anywhere]">{m.text}</span>}
           </span>
-          <span className="pt-[3px] text-sm whitespace-nowrap text-soft">{m.at === null ? "" : Date.parse(now) - Date.parse(m.at) < 1500 ? "Now" : when(m.at, now)}</span>
+          <span className="pt-[3px] text-right text-sm whitespace-nowrap text-soft">
+            {m.at === null ? "" : Date.parse(now) - Date.parse(m.at) < 1500 ? "Now" : clock(m.at)}
+            {m.at !== null && dayOf(m.at, now) && <span className="block">{dayOf(m.at, now)}</span>}</span>
         </li>
       ))}
     </ol>

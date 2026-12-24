@@ -77,6 +77,13 @@ export async function sendAgain(eventIds: string[], deliveryId?: string): Promis
   });
 }
 
+/** Clears the good news from the top of the page. The outages stay in the list of past ones. */
+export async function gotIt(): Promise<Result> {
+  const w = await currentWorkspace();
+  await pool.query("update outages set seen_at = now() where workspace_id = $1 and finished_at is not null and seen_at is null", [w.id]);
+  return yes("");
+}
+
 export async function checkNow(): Promise<Result> {
   const w = await currentWorkspace();
   const n = await rows("update apps set next_check_at = now() where workspace_id = $1 and state = 'down' returning id", [w.id]);
