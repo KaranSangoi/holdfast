@@ -5,6 +5,7 @@ import { setReceiver } from "@/lab/controls";
 import { order, sample, someone } from "@/lab/samples";
 import { queue } from "@/lab/sender";
 import { pool, row, transaction } from "@/lib/db";
+import { readEvent } from "@/lib/view";
 import { arrive, compare, messages, setUp, slip, space, statuses, tearDown, turn, turnUntil } from "./helpers";
 
 beforeAll(setUp);
@@ -175,6 +176,9 @@ describe("double orders", () => {
     expect(await slip(typed.externalId, apps.store!.appId)).toMatchObject({ held_for: "typed_by_hand" });
     await turn();
     expect((await messages(id)).at(-1)).toContain("3 updates recovered. 2 need you.");
+    // The history says why it was held, so that's still there after someone decides.
+    const held = (await row<{ id: string }>("select id from events where external_id = $1", [second.externalId]))!;
+    expect((await readEvent(id, held.id))!.story.find((m) => m.title === "Held before store")!.text).toContain("same customer");
   });
 
   test("the same customer paying twice on a normal day isn't held", async () => {

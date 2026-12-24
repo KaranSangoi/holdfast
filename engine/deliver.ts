@@ -231,5 +231,7 @@ async function waitOrHold(db: Db, slip: Slip, outcome: { result: "down" | "uncle
   );
 }
 
-const hold = (db: Db, id: string, reason: string, note: string) =>
-  db.query("update deliveries set status = 'held', lease_until = null, held_for = $2, note = $3 where id = $1", [id, reason, note]);
+async function hold(db: Db, id: string, reason: string, note: string) {
+  await db.query("update deliveries set status = 'held', lease_until = null, held_for = $2, note = $3 where id = $1", [id, reason, note]);
+  await db.query("insert into attempts (delivery_id, ms, result, reply) values ($1, 0, 'held', $2)", [id, note]);
+}

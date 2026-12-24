@@ -61,9 +61,11 @@ const SLIP: Record<Went["status"], ["green" | "amber" | "blue" | "red" | "grey",
   closed: ["grey", "minus", "Not sent"],
 };
 
+const isSend = (t: Try) => t.result !== "held" && t.result !== "person";
 const TRY_WORD: Record<string, string> = { ok: "Accepted", down: "Failed", refused: "Said no", unclear: "No answer", skipped: "Asked first" };
 
-function Tries({ tries }: { tries: Try[] }) {
+function Tries({ tries: history }: { tries: Try[] }) {
+  const tries = history.filter(isSend);
   const [all, setAll] = useState(false);
   const shown = all ? tries : tries.slice(-3);
   return (
@@ -177,7 +179,7 @@ export function EventDetail({ event: e, now, onClose, onChange }: { event: Detai
                   {label}
                 </Chip>
               </div>
-              {w.tries.length > 0 ? <Tries tries={w.tries} /> : <p className="text-sm text-soft">{w.appDown ? `Not tried yet, ${w.app} is down.` : w.status === "closed" ? "Never sent." : "Not tried yet."}</p>}
+              {w.tries.some(isSend) ? <Tries tries={w.tries} /> : <p className="text-sm text-soft">{w.appDown ? `Not tried yet, ${w.app} is down.` : w.status === "closed" ? "Never sent." : "Not tried yet."}</p>}
               {done &&
                 (sure === w.id ? (
                   <div className="mt-2 flex flex-wrap items-center gap-2">

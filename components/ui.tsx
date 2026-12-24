@@ -20,6 +20,7 @@ const PATHS = {
   search: "M9 3.5a5.5 5.5 0 1 0 .01 0M13 13l4 4",
   refresh: "M16 6.5A7 7 0 1 0 17 11M16.5 3v4h-4",
   box: "M3.5 7.5h13v9h-13zM3 4h14v3.5H3zM8 11h4",
+  person: "M10 3.5a3 3 0 1 0 .01 0M4.5 17c0-3.3 2.4-5 5.5-5s5.5 1.7 5.5 5",
   copy: "M7 7h9v9H7zM4 13V4h9",
 } as const;
 export type IconName = keyof typeof PATHS;

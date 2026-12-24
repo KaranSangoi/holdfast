@@ -239,7 +239,7 @@ async function readHealth(workspaceId: string, apps: AppView[]) {
 /* ------------------------------------------------------------ one update */
 
 export type Tone = "red" | "amber" | "blue" | "green" | "grey";
-export type Moment = { at: string; title: string; text?: string; tone: Tone; icon: "send" | "check" | "x" | "box" | "clock" | "search" | "minus" | "alert" };
+export type Moment = { at: string; title: string; text?: string; tone: Tone; icon: "send" | "check" | "x" | "box" | "clock" | "search" | "minus" | "alert" | "person" };
 export type Try = { at: string; ms: number; result: string; status: number | null; reply: string | null };
 export type Went = { id: string; app: string; appDown: boolean; status: "waiting" | "sending" | "arrived" | "held" | "closed"; kept: boolean; heldFor: HeldFor | null; note: string | null; arrivedAt: string | null; nextAt: string; tries: Try[] };
 export type Detail = Row & { externalId: string; type: string; orderNo: string | null; details: [string, string][]; raw: string; repeats: number; missedAt: string | null; went: Went[]; story: Moment[] };
@@ -277,7 +277,8 @@ function tellStory(e: Omit<Detail, "story">): Moment[] {
     story.push({ at: e.receivedAt, title: "Saved by Holdfast", text: e.repeats ? `${from} sent it ${e.repeats} more ${e.repeats === 1 ? "time" : "times"}. We skipped ${e.repeats === 1 ? "that" : "those"}.` : undefined, tone: "green", icon: "check" });
 
   for (const w of e.went) {
-    const failed = w.tries.filter((t) => t.result === "down" || t.result === "unclear" || t.result === "refused");
+    const sends = w.tries.filter((t) => t.result !== "held" && t.result !== "person");
+    const failed = sends.filter((t) => t.result !== "ok" && t.result !== "skipped");
     const last = failed.at(-1);
     if (last)
       story.push({
@@ -287,18 +288,21 @@ function tellStory(e: Omit<Detail, "story">): Moment[] {
         tone: "amber",
         icon: "clock",
       });
-    else if (w.kept && w.status !== "arrived") story.push({ at: e.receivedAt ?? e.sentAt, title: "Kept safe", text: `${w.app} was down.`, tone: "amber", icon: "box" });
-    if (w.status === "arrived" && w.arrivedAt) {
-      const ok = w.tries.findLast((t) => t.result === "ok");
-      story.push({ at: w.arrivedAt, title: ok ? `Reached ${w.app}` : `Already in ${w.app}`, text: w.note ?? (ok ? `Accepted in ${seconds(ok.ms)}.` : undefined), tone: "green", icon: "check" });
+    else if (w.kept) story.push({ at: e.receivedAt ?? e.sentAt, title: "Kept safe", text: `${w.app} was down.`, tone: "amber", icon: "box" });
+
+    for (const t of w.tries) {
+      if (t.result === "held") story.push({ at: t.at, title: `Held before ${w.app}`, text: t.reply ?? undefined, tone: "red", icon: "alert" });
+      if (t.result === "person") story.push({ at: t.at, title: t.reply ?? "You decided", text: e.went.length > 1 ? w.app : undefined, tone: "grey", icon: "person" });
+      if (t.result === "ok") story.push({ at: t.at, title: `Reached ${w.app}`, text: `Accepted in ${seconds(t.ms)}.`, tone: "green", icon: "check" });
     }
+    if (w.status === "arrived" && w.arrivedAt && !sends.some((t) => t.result === "ok"))
+      story.push({ at: w.arrivedAt, title: `Already in ${w.app}`, text: w.note ?? undefined, tone: "green", icon: "check" });
   }
   story.sort((a, b) => a.at.localeCompare(b.at));
 
   const now = new Date().toISOString();
   for (const w of e.went) {
-    if (w.status === "held") story.push({ at: now, title: `Held before ${w.app}`, text: "Waiting for you to decide.", tone: "red", icon: "alert" });
-    if (w.status === "closed") story.push({ at: now, title: `Not sent to ${w.app}`, text: w.note ?? undefined, tone: "grey", icon: "minus" });
+    if (w.status === "held") story.push({ at: now, title: "Waiting for you to decide", tone: "grey", icon: "clock" });
     if (w.status === "waiting" || w.status === "sending")
       story.push({ at: now, title: w.appDown ? `Goes out when ${w.app} is back` : `On its way to ${w.app}`, tone: "grey", icon: "clock" });
   }

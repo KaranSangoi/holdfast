@@ -41,13 +41,15 @@ export async function decide(deliveryId: string, answer: "send" | "leave" | "the
       there: "status = 'arrived', arrived_at = now(), held_for = null, note = 'You found it there and told us.'",
     }[answer];
     if (!set) return no("Pick one of the two answers.");
-    const d = await row<{ event_id: string; app: string; title: string }>(
-      `update deliveries d set ${set} from apps a, events e where d.id = $1 and d.workspace_id = $2 and d.status = 'held' and a.id = d.app_id and e.id = d.event_id
-       returning d.event_id, a.name app, e.title`,
+    const d = await row<{ event_id: string; app: string }>(
+      `update deliveries d set ${set} from apps a where d.id = $1 and d.workspace_id = $2 and d.status = 'held' and a.id = d.app_id
+       returning d.event_id, a.name app`,
       [deliveryId, w.id],
       db,
     );
     if (!d) return no("That one was already dealt with.");
+    const said = { send: "You chose to send it", leave: "You chose not to send it", there: "You found it there" }[answer];
+    await db.query("insert into attempts (delivery_id, ms, result, reply) values ($1, 0, 'person', $2)", [deliveryId, said]);
     await refreshStatus(db, [d.event_id]);
     return yes(answer === "send" ? `Sending it to ${d.app}.` : answer === "there" ? "Marked as arrived. We won’t send it again." : `Left out. ${d.app} won’t get it.`);
   });
@@ -59,12 +61,13 @@ export async function sendAgain(eventIds: string[], deliveryId?: string): Promis
   if (!Array.isArray(eventIds) || !eventIds.length || !eventIds.every(isId) || eventIds.length > MOST) return no("Pick the updates again.");
   if (deliveryId !== undefined && !isId(deliveryId)) return no("Open the update again.");
   return transaction(async (db) => {
-    const again = await rows<{ event_id: string }>(
+    const again = await rows<{ id: string; event_id: string }>(
       `update deliveries set status = 'waiting', sure = true, tries = 0, next_at = now(), last_result = null, held_for = null, note = null, arrived_at = null
-       where workspace_id = $1 and event_id = any($2) and ($3::uuid is null or id = $3) and status in ('arrived', 'held', 'closed') returning event_id`,
+       where workspace_id = $1 and event_id = any($2) and ($3::uuid is null or id = $3) and status in ('arrived', 'held', 'closed') returning id, event_id`,
       [w.id, eventIds, deliveryId ?? null],
       db,
     );
+    await db.query("insert into attempts (delivery_id, ms, result, reply) select unnest($1::uuid[]), 0, 'person', 'You sent it again'", [again.map((a) => a.id)]);
     const missed = deliveryId ? 0 : await getBack(db, w.id, eventIds);
     const ids = [...new Set(again.map((a) => a.event_id))];
     if (ids.length) await refreshStatus(db, ids);
