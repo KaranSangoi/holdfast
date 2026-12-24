@@ -8,6 +8,7 @@ create table workspaces (
   message_url text,                                   -- Slack or Discord address for messages
   compare_at timestamptz,                             -- when to compare our list with the senders' next
   compared_at timestamptz,
+  gap_from timestamptz,                               -- set when Holdfast itself was really unreachable
   lab_since timestamptz not null default now()
 );
 
@@ -93,7 +94,8 @@ create table deliveries (
   app_id uuid not null references apps on delete cascade,
   status text not null default 'waiting' check (status in ('waiting', 'sending', 'arrived', 'held', 'closed')),
   priority int not null default 5,                    -- paid orders go first
-  attempts int not null default 0,
+  tries int not null default 0,                       -- since the app was last known to be fine
+  last_result text,
   next_at timestamptz not null default now(),
   lease_until timestamptz,                            -- if a worker dies mid-send, the slip frees itself
   kept boolean not null default false,                -- it had to wait for the app to come back
@@ -142,6 +144,7 @@ create table sender_events (
   external_id text not null,
   type text not null,
   raw text not null,
+  run_id bigint,
   send_at timestamptz not null default now(),
   sent_at timestamptz,
   accepted boolean
