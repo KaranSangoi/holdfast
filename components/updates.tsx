@@ -3,10 +3,11 @@
 import { useDeferredValue, useState } from "react";
 import { sendAgain } from "@/app/actions";
 import type { SourceName } from "@/lib/sources";
+import type { News } from "@/lib/news";
 import type { Detail, Row, Status } from "@/lib/view";
 import { EventDetail } from "./event-detail";
 import { EventList } from "./event-list";
-import { useAct, useLive, useReady } from "./live";
+import { useAct, useLive, useNews, useReady } from "./live";
 import { PageHead } from "./shell";
 import { SidePanel, useOpenEvent } from "./side-panel";
 import { Skeleton } from "./skeleton";
@@ -32,8 +33,9 @@ export function AllUpdates() {
   if (source) query.set("source", source);
   if (status) query.set("status", status);
   if (id) query.set("event", id);
-  const { data, lostAt, refresh } = useLive<{ rows: Row[]; more: boolean; event: Detail | null }>(`/api/today?${query}`, 4_000);
+  const { data, lostAt, refresh } = useLive<{ rows: Row[]; more: boolean; event: Detail | null; news: News | null }>(`/api/today?${query}`, 4_000);
   const { busy, act } = useAct(refresh);
+  useNews(data?.news);
   if (!ready || (!data && !lostAt)) return <Skeleton title="All updates" />;
 
   const rows = data?.rows ?? [];

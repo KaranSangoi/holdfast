@@ -287,11 +287,11 @@ function AppForm({ app, onDone, onCancel }: { app?: AppCard; onDone: () => void;
         setErrors(result.errors);
         requestAnimationFrame(() => form.querySelector<HTMLElement>("[aria-invalid]")?.focus());
       } else {
-        say(result.text, result.ok);
+        say(result.text, result.ok ? "green" : "red");
         if (result.ok) onDone();
       }
     } catch {
-      say("That didn’t go through. Check your internet and try again.", false);
+      say("That didn’t go through. Check your internet and try again.", "red");
     } finally {
       setBusy(false);
     }

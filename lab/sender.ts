@@ -6,11 +6,11 @@ import type { Sample } from "./samples";
 export type ToSend = Sample & { at?: Date };
 
 /** Puts updates on the test sender's own list. The worker sends each one when its time comes. */
-export async function queue(db: Db, workspaceId: string, items: ToSend[], runId?: number) {
+export async function queue(db: Db, workspaceId: string, items: ToSend[], from: { run?: number; send?: number } = {}) {
   await db.query(
-    `insert into sender_events (workspace_id, source, external_id, type, raw, run_id, send_at)
-     select $1, * from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::bigint[], $7::timestamptz[])`,
-    [workspaceId, items.map((i) => i.source), items.map((i) => i.externalId), items.map((i) => i.type), items.map((i) => i.raw), items.map(() => runId ?? null), items.map((i) => i.at ?? new Date())],
+    `insert into sender_events (workspace_id, source, external_id, type, raw, run_id, send_id, send_at)
+     select $1, * from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::bigint[], $7::bigint[], $8::timestamptz[])`,
+    [workspaceId, items.map((i) => i.source), items.map((i) => i.externalId), items.map((i) => i.type), items.map((i) => i.raw), items.map(() => from.run ?? null), items.map(() => from.send ?? null), items.map((i) => i.at ?? new Date())],
   );
 }
 

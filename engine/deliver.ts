@@ -215,9 +215,10 @@ async function record(slip: Slip, outcome: Outcome) {
 
 async function waitOrHold(db: Db, slip: Slip, outcome: { result: "down" | "unclear" | "refused"; why: string }) {
   // While an app is down, tries don't count against the event. It isn't the event's fault.
-  const app = await row<{ state: string }>("select state from apps where id = $1", [slip.app_id], db);
+  const app = await row<{ state: string; quick: number | null }>("select state, case when test_mode is not null then check_seconds end quick from apps where id = $1", [slip.app_id], db);
   const waits = outcome.result === "refused" ? REFUSED_WAITS : WAITS;
-  const wait = waits[Math.min(slip.tries, waits.length - 1)]!;
+  // Test apps are tried more often, so nobody has to sit and wait in front of the test page.
+  const wait = Math.min(waits[Math.min(slip.tries, waits.length - 1)]!, app?.quick ?? Infinity);
   if (app?.state === "ok" && slip.tries >= waits.length) {
     const tried = `We tried ${slip.tries + 1} times.`;
     return outcome.result === "refused"

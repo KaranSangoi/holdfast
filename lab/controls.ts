@@ -21,6 +21,7 @@ export async function clearTests(workspaceId: string) {
     await db.query("update lab_runs set finished_at = now() where workspace_id = $1 and finished_at is null", [workspaceId]);
     await db.query("delete from events e using sender_events s where e.workspace_id = $1 and s.workspace_id = $1 and s.source = e.source and s.external_id = e.external_id", [workspaceId]);
     await db.query("delete from sender_events where workspace_id = $1", [workspaceId]);
+    await db.query("delete from lab_sends where workspace_id = $1", [workspaceId]);
     await db.query("delete from test_orders t using apps a where a.id = t.app_id and a.workspace_id = $1", [workspaceId]);
     await db.query("delete from outages o where workspace_id = $1 and not exists (select 1 from events e where e.outage_id = o.id) and not exists (select 1 from deliveries d where d.outage_id = o.id)", [workspaceId]);
     await db.query("update apps set test_mode = 'ok', state = 'ok', catching_up = false, failures = 0, failing_since = null, last_problem = null, next_check_at = null where workspace_id = $1 and test_mode is not null", [workspaceId]);

@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { currentWorkspace } from "@/lib/current";
+import { readNews } from "@/lib/news";
 import { SOURCES, type SourceName } from "@/lib/sources";
 import { listEvents, readEvent, readToday, type Status, type Tab, TABS } from "@/lib/view";
 
@@ -12,12 +13,13 @@ export async function GET(request: NextRequest) {
   const workspace = await currentWorkspace();
   const source = one<SourceName>(p.get("source"), SOURCES);
   const q = p.get("q") ?? undefined;
+  const news = await readNews(workspace.id);
   const event = p.get("event") ? await readEvent(workspace.id, p.get("event")!) : null;
   if (p.get("all") !== null) {
     const status = one<Status>(p.get("status"), STATUSES);
     const limit = Math.min(Math.max(Number(p.get("limit")) || 50, 50), 1_000);
     const found = await listEvents(workspace.id, { statuses: status ? [status] : STATUSES, source, q, limit: limit + 1 });
-    return Response.json({ rows: found.slice(0, limit), more: found.length > limit, event });
+    return Response.json({ rows: found.slice(0, limit), more: found.length > limit, event, news });
   }
-  return Response.json({ today: await readToday(workspace, { tab: one<Tab>(p.get("tab"), TABS), source, q }), event });
+  return Response.json({ today: await readToday(workspace, { tab: one<Tab>(p.get("tab"), TABS), source, q }), event, news });
 }

@@ -6,13 +6,14 @@ import { clearAllTests, repeatLast, runTest, sendSamples, stopTests, switchApp, 
 import type { SampleKind } from "@/lab/samples";
 import type { TestName } from "@/lab/tests";
 import type { Mode } from "@/lab/controls";
-import type { Lab, LabApp, LabSlip } from "@/lib/lab-view";
+import type { Lab, LabApp, LabSlip, LastSend, SendCounts } from "@/lib/lab-view";
 import { Banner, type BannerContent } from "./banner";
-import { useAct, useLive, useReady } from "./live";
+import { useAct, useLive, useNews, useReady } from "./live";
 import { PageHead } from "./shell";
 import { Skeleton } from "./skeleton";
 import { Button, Card, Chip, Empty, FIELD, Icon, Seg } from "./ui";
-import { amount, count, updates } from "./words";
+import { lastSendBanner, theSent } from "./try-banner";
+import { amount, clock, count, updates } from "./words";
 
 const TESTS: [id: TestName, title: string, what: string][] = [
   ["store-down", "The store goes down", "Turn the store off, send 12 updates, then turn it back on."],
@@ -41,6 +42,7 @@ export function TryItOut() {
   const { busy, act } = useAct(refresh);
   const [kind, setKind] = useState<SampleKind>("mixed");
   const [many, setMany] = useState(10);
+  useNews(lab?.news);
   if (!ready || !lab) return lostAt ? <PageHead title="Try it out" lostAt={lostAt} /> : <Skeleton title="Try it out" />;
 
   const running = lab.runs.find((r) => r.running);
@@ -171,12 +173,12 @@ export function TryItOut() {
                 <Arrow broken={store.mode === "down" && email.mode === "down"} />
                 <div className="grid gap-2.5">
                   {lab.apps.map((a) => (
-                    <TestAppCard key={a.name} app={a} disabled={locked} onMode={(m) => act("switch", () => switchApp(a.name, m))} />
+                    <TestAppCard key={a.name} app={a} last={lab.last} disabled={locked} onMode={(m) => act("switch", () => switchApp(a.name, m))} />
                   ))}
                 </div>
               </div>
             </Card>
-            <Card title="Test updates" aside={lab.sent > 0 ? `${lab.sent.toLocaleString("en-IN")} sent${lab.queued ? `, ${lab.queued} to go` : ""}` : undefined}>
+            <Card title={lab.last ? `You sent ${theSent(lab.last)}` : "Test updates"} aside={lab.last ? `at ${clock(lab.last.at)}` : lab.sent > 0 ? `${lab.sent.toLocaleString("en-IN")} sent${lab.queued ? `, ${lab.queued} to go` : ""}` : undefined}>
               {lab.rows.length ? (
                 <>
                   <div className="hidden min-h-10 grid-cols-[minmax(0,1fr)_84px_116px_116px] items-center gap-x-3 border-b border-line bg-head px-4 text-sm font-semibold text-soft sm:grid">
@@ -201,12 +203,18 @@ export function TryItOut() {
                     ))}
                   </ul>
                   <p className="px-4 py-3 text-sm text-soft">
-                    Showing {lab.rows.length} of {(lab.saved + lab.missed).toLocaleString("en-IN")}.{" "}
-                    <Link href="/" className="font-semibold text-blue-text underline underline-offset-2">
-                      See them on Today
+                    {lab.last ? (lab.last.total > lab.rows.length ? `Showing ${lab.rows.length} of these ${lab.last.total}. ` : "") : `Showing ${lab.rows.length} of ${(lab.saved + lab.missed).toLocaleString("en-IN")}. `}
+                    <Link href="/updates" className="font-semibold text-blue-text underline underline-offset-2">
+                      See all {(lab.saved + lab.missed).toLocaleString("en-IN")} test updates
                     </Link>
                   </p>
                 </>
+              ) : lab.last ? (
+                lab.receiverOn ? (
+                  <Empty icon="send" tone="blue" title="On their way" text="Each one shows up here as soon as it’s saved." />
+                ) : (
+                  <Empty icon="x" tone="red" title="None of them reached Holdfast" text="It’s off, so there’s nothing to show. The sender still has them on its list. Turn Holdfast back on and they’ll appear here." />
+                )
               ) : (
                 <Empty icon="box" tone="grey" title="Nothing sent yet" text="Run a test or send something, and each update shows up here with how far it got." />
               )}
@@ -236,10 +244,14 @@ const Arrow = ({ broken }: { broken: boolean }) => (
   </span>
 );
 
-function TestAppCard({ app: a, onMode, disabled }: { app: LabApp; onMode: (m: Mode) => void; disabled: boolean }) {
-  const down = a.mode === "down";
+/** Right after you send something, the numbers are about that. The total so far is kept to the side. */
+function TestAppCard({ app, last, onMode, disabled }: { app: LabApp; last: LastSend | null; onMode: (m: Mode) => void; disabled: boolean }) {
+  const down = app.mode === "down";
+  const mine = last && !last.again ? last : null;
+  const n: SendCounts | LabApp = mine ? (app.name === "Test store" ? mine.store : mine.email) : app;
+  const a = { name: app.name, mode: app.mode, arrived: n.arrived, moving: n.moving, kept: n.kept, held: n.held };
   const parts: [number, string][] = [[a.arrived, "bg-green"], [a.moving, "bg-[#8fb2ef]"], [a.kept, "bg-amber"], [a.held, "bg-red"]];
-  const words = [`${a.arrived.toLocaleString("en-IN")} arrived`, a.kept ? `${a.kept} kept safe` : "", a.moving ? `${a.moving} on the way` : "", a.held ? `${a.held} held` : ""].filter(Boolean).join(", ");
+  const words = [mine ? `${a.arrived} of your ${mine.total} arrived` : `${a.arrived.toLocaleString("en-IN")} arrived`, a.kept ? `${a.kept} kept safe` : "", a.moving ? `${a.moving} on the way` : "", a.held ? `${a.held} held` : ""].filter(Boolean).join(", ");
   return (
     <div className={`rounded-lg px-3.5 pt-3 pb-3.5 ${down ? "border-2 border-red bg-[#fff8f6]" : "border border-line"}`}>
       <div className="mb-2 flex min-h-[26px] items-center justify-between gap-2">
@@ -250,7 +262,10 @@ function TestAppCard({ app: a, onMode, disabled }: { app: LabApp; onMode: (m: Mo
       <div aria-hidden="true" className="mt-2.5 mb-1.5 flex h-2 gap-0.5 overflow-hidden rounded-[4px] bg-ground">
         {parts.map(([n, colour]) => n > 0 && <span key={colour} className={`${colour} transition-[flex-grow] duration-300`} style={{ flex: `${n} 1 0` }} />)}
       </div>
-      <p className="text-sm text-soft">{words}</p>
+      <p className="flex justify-between gap-2 text-sm text-soft">
+        <span>{words}</span>
+        {mine && app.arrived > a.arrived && <span className="whitespace-nowrap">{app.arrived.toLocaleString("en-IN")} in all</span>}
+      </p>
     </div>
   );
 }
@@ -259,6 +274,8 @@ function labBanner(lab: Lab, store: LabApp, email: LabApp, running: boolean, tur
   const failed = lab.runs.filter((r) => r.passed === false).length;
   const passed = lab.runs.filter((r) => r.passed).length;
   const unless = <T,>(v: T) => (running ? undefined : v);
+  const mine = !running && lab.last && lastSendBanner(lab.last, lab, store, email);
+  if (mine) return { ...mine, actions: mine.turnOn && [{ label: mine.turnOn === "Holdfast" ? "Turn Holdfast back on" : `Turn ${mine.turnOn === "Test store" ? "the store" : "email"} back on`, onPress: () => (mine.turnOn === "Holdfast" ? holdfastOn() : turn(mine.turnOn!, "ok")) }] };
   if (!lab.receiverOn)
     return {
       tone: "red", loud: true, icon: "alert",

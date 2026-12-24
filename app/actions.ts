@@ -14,8 +14,9 @@ import { refreshStatus } from "@/lib/status";
 import { newSecret } from "@/lib/workspace";
 
 /** Every button on the screens ends up here. Each checks its own input, because anyone can call it. */
-export type Result = { ok: true; text: string } | { ok: false; text: string };
+export type Result = { ok: true; text: string; tone?: "amber" } | { ok: false; text: string };
 const yes = (text: string): Result => ({ ok: true, text });
+const headsUp = (text: string): Result => ({ ok: true, text, tone: "amber" });
 const no = (text: string): Result => ({ ok: false, text });
 const updates = (n: number) => `${n.toLocaleString("en-IN")} ${n === 1 ? "update" : "updates"}`;
 const isId = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f-]{36}$/.test(v);
@@ -196,8 +197,11 @@ export async function sendSamples(kind: SampleKind, count: number): Promise<Resu
   const waiting = await row<{ n: number }>("select count(*) n from sender_events where workspace_id = $1 and sent_at is null", [w.id]);
   if (waiting!.n > 300) return no("Wait until the last ones have been sent.");
   const now = Date.now();
-  await queue(pool, w.id, Array.from({ length: count }, (_, i) => ({ ...sample(kind), at: new Date(now + i * 60) })));
-  return yes(`Sending ${updates(count)}.`);
+  await transaction(async (db) => {
+    const send = await row<{ id: number }>("insert into lab_sends (workspace_id, kind) values ($1, $2) returning id", [w.id, kind], db);
+    await queue(db, w.id, Array.from({ length: count }, (_, i) => ({ ...sample(kind), at: new Date(now + i * 60) })), { send: send!.id });
+  });
+  return yes("");
 }
 
 export async function repeatLast(): Promise<Result> {
@@ -207,8 +211,11 @@ export async function repeatLast(): Promise<Result> {
     [w.id],
   );
   if (!last) return no("Send something first.");
-  await queue(pool, w.id, [{ source: last.source, externalId: last.external_id, type: last.type, raw: last.raw }]);
-  return yes("Sent the last one again, with the same ID.");
+  await transaction(async (db) => {
+    const send = await row<{ id: number }>("insert into lab_sends (workspace_id, kind, again) values ($1, 'mixed', true) returning id", [w.id], db);
+    await queue(db, w.id, [{ source: last.source, externalId: last.external_id, type: last.type, raw: last.raw }], { send: send!.id });
+  });
+  return yes("");
 }
 
 export async function switchApp(name: "Test store" | "Test email", mode: Mode): Promise<Result> {
@@ -216,14 +223,15 @@ export async function switchApp(name: "Test store" | "Test email", mode: Mode): 
   if (!["Test store", "Test email"].includes(name) || !["ok", "slow", "down"].includes(mode)) return no("Pick again.");
   if (await busy(w.id)) return no("A test is using the switches. Stop it first.");
   await setMode(pool, w.id, name, mode);
-  return yes("");
+  if (mode === "ok") return yes(`${name} is back on.`);
+  return headsUp(mode === "slow" ? `${name} is slow now. Each answer takes 3 seconds.` : `${name} is off. Send something and watch what happens.`);
 }
 
 export async function switchHoldfast(on: boolean): Promise<Result> {
   const w = await currentWorkspace();
   if (await busy(w.id)) return no("A test is using the switches. Stop it first.");
   await setReceiver(w.id, !!on);
-  return yes("");
+  return on ? yes("Holdfast is back on.") : headsUp("Holdfast is off. Nothing you send now can reach it.");
 }
 
 export async function clearAllTests(): Promise<Result> {

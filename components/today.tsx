@@ -4,11 +4,12 @@ import Link from "next/link";
 import { useDeferredValue, useState } from "react";
 import { checkNow, getMissedBack, switchHoldfast } from "@/app/actions";
 import { SOURCE_LABEL, SOURCES, type SourceName } from "@/lib/sources";
+import type { News } from "@/lib/news";
 import type { Detail, Tab, Today as TodayData } from "@/lib/view";
 import { Banner, ResultPair } from "./banner";
 import { EventDetail } from "./event-detail";
 import { EventList } from "./event-list";
-import { copy, useAct, useLive, useReady, useSay } from "./live";
+import { copy, useAct, useLive, useNews, useReady, useSay } from "./live";
 import { AskFirst, Health, HowWeKnow, NoDuplicates, OutageCard, Report } from "./outage-panels";
 import { RouteStrip } from "./route-strip";
 import { PageHead } from "./shell";
@@ -44,8 +45,9 @@ export function Today({ first }: { first: TodayData }) {
   if (q.trim()) query.set("q", q.trim());
   if (source) query.set("source", source);
   if (id) query.set("event", id);
-  const { data, lostAt, refresh } = useLive<{ today: TodayData; event: Detail | null }>(`/api/today?${query}`, 2_000, { today: first, event: null });
+  const { data, lostAt, refresh } = useLive<{ today: TodayData; event: Detail | null; news?: News | null }>(`/api/today?${query}`, 2_000, { today: first, event: null });
   const { busy, act } = useAct(refresh);
+  useNews(data?.news);
   if (!ready || !data) return <Skeleton title="Today" />;
 
   const { today: t, event } = data;
@@ -122,7 +124,7 @@ export function Today({ first }: { first: TodayData }) {
                         type="button"
                         aria-pressed={t.tab === key}
                         onClick={() => goTo(key)}
-                        className={`flex min-h-[46px] flex-none items-center gap-2 px-3 whitespace-nowrap -outline-offset-2 ${t.tab === key ? "font-bold shadow-[inset_0_-3px_0_var(--color-navy)]" : "font-medium text-soft hover:text-ink"}`}
+                        className={`flex min-h-[46px] flex-none items-center gap-1.5 px-2.5 whitespace-nowrap -outline-offset-2 ${t.tab === key ? "font-bold shadow-[inset_0_-3px_0_var(--color-navy)]" : "font-medium text-soft hover:text-ink"}`}
                       >
                         {TAB_LABEL[key]}
                         <span className={`min-w-6 rounded-[5px] px-[7px] py-px text-center text-xs font-bold ${counts[key] ? look : "bg-grey-tint text-soft"}`}>{counts[key].toLocaleString("en-IN")}</span>

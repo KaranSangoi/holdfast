@@ -43,7 +43,7 @@ type Step = (run: Run) => Promise<Next>;
 
 const spread = (n: number, everyMs: number, make: () => ToSend): ToSend[] => Array.from({ length: n }, (_, i) => ({ ...make(), at: new Date(Date.now() + i * everyMs) }));
 const send = (n: number, everyMs: number, kind: "mixed" | "order" = "mixed"): Step => async (run) => {
-  await queue(pool, run.workspace_id, spread(n, everyMs, () => sample(kind)), run.id);
+  await queue(pool, run.workspace_id, spread(n, everyMs, () => sample(kind)), { run: run.id });
   return "next";
 };
 const turn = (name: string, mode: Mode): Step => async (run) => {
@@ -97,7 +97,7 @@ export const TESTS: Record<TestName, Step[]> = {
   repeat: [
     async (run) => {
       const one = order(new Date(), someone());
-      await queue(pool, run.workspace_id, [0, 800, 1600].map((ms) => ({ ...one, at: new Date(Date.now() + ms) })), run.id);
+      await queue(pool, run.workspace_id, [0, 800, 1600].map((ms) => ({ ...one, at: new Date(Date.now() + ms) })), { run: run.id });
       return "next";
     },
     until((f) => f.sent === f.sends),
@@ -135,7 +135,7 @@ export const TESTS: Record<TestName, Step[]> = {
         order(new Date(now), { ...byHand, quantity: 5 }),
       ];
       const typed = items[5]!;
-      await queue(pool, run.workspace_id, items.map((i, n) => ({ ...i, at: new Date(now + n * 300) })), run.id);
+      await queue(pool, run.workspace_id, items.map((i, n) => ({ ...i, at: new Date(now + n * 300) })), { run: run.id });
       // Someone at the store gives up waiting and types that last order in.
       await pool.query(
         `insert into test_orders (app_id, order_no, customer, email, amount) select id, $3, $4, $5, $6 from apps where workspace_id = $1 and name = $2`,
@@ -157,7 +157,7 @@ export const TESTS: Record<TestName, Step[]> = {
       const start = Date.now() - HOURS * 3_600_000;
       await setReceiver(run.workspace_id, false, new Date(start));
       const items = Array.from({ length: N }, (_, i) => ({ ...sample("mixed", new Date(start + ((i + 0.5) * HOURS * 3_600_000) / N)), at: new Date(Date.now() + i * 40) }));
-      await queue(pool, run.workspace_id, items, run.id);
+      await queue(pool, run.workspace_id, items, { run: run.id });
       return "next";
     },
     until((f) => f.sent === f.sends),

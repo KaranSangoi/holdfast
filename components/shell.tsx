@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useCallback, useRef, useState } from "react";
+import type { News } from "@/lib/news";
 import { ToastContext } from "./live";
 import { Icon, type IconName } from "./ui";
 
@@ -15,12 +16,12 @@ const PAGES: [href: string, label: string, short: string, icon: IconName][] = [
 
 export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname();
-  const [toast, setToast] = useState<{ text: string; good: boolean } | null>(null);
+  const [toast, setToast] = useState<{ text: string; tone: News["tone"] } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const say = useCallback((text: string, good = true) => {
+  const say = useCallback((text: string, tone: News["tone"] = "green") => {
     clearTimeout(timer.current);
-    setToast({ text, good });
-    timer.current = setTimeout(() => setToast(null), 6_000);
+    setToast({ text, tone });
+    timer.current = setTimeout(() => setToast(null), 8_000);
   }, []);
 
   return (
@@ -65,8 +66,8 @@ export function Shell({ children }: { children: ReactNode }) {
       <div role="status" className="pointer-events-none fixed inset-x-3 bottom-[72px] z-30 flex justify-center lg:bottom-6 lg:left-[224px]">
         {toast && (
           <div className="pointer-events-auto flex max-w-[560px] items-center gap-3 rounded-[9px] bg-ink py-1.5 pr-1.5 pl-3 text-white shadow-[0_6px_20px_rgba(24,34,47,.28)]">
-            <span className={`flex size-[26px] flex-none items-center justify-center rounded-[6px] ${toast.good ? "bg-green" : "bg-red"}`}>
-              <Icon name={toast.good ? "check" : "x"} size={17} weight={2.2} />
+            <span className={`flex size-[26px] flex-none items-center justify-center rounded-[6px] ${{ green: "bg-green", amber: "bg-amber text-ink", red: "bg-red" }[toast.tone]}`}>
+              <Icon name={({ green: "check", amber: "clock", red: "alert" } as const)[toast.tone]} size={17} weight={2.2} />
             </span>
             <span className="font-semibold">{toast.text}</span>
             <button type="button" aria-label="Dismiss" onClick={() => setToast(null)} className="flex size-11 flex-none items-center justify-center">

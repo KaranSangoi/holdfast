@@ -2,6 +2,7 @@ import type { TestName } from "@/lab/tests";
 import type { Mode } from "@/lab/controls";
 import { row, rows } from "./db";
 import type { Status } from "./view";
+import { type News, readNews } from "./news";
 import type { Workspace } from "./workspace";
 
 export type LabSlip = "arrived" | "recovered" | "kept" | "moving" | "held" | "closed" | "missed" | "none";
@@ -22,14 +23,63 @@ export type Lab = {
   runningAll: boolean;
   canRepeat: boolean;
   rows: LabRow[];
+  last: LastSend | null; // what you sent by hand, unless a test ran after it
+  news: News | null;
+};
+export type SendCounts = { arrived: number; late: number; kept: number; moving: number; held: number };
+export type LastSend = {
+  kind: string;
+  again: boolean;
+  at: string;
+  total: number;
+  saved: number;
+  unsaved: number; // sent, but Holdfast was off
+  missed: number; // found by comparing, not sent on yet
+  found: number; // missed at first, then got back
+  twice: number; // orders an app has more than once. Should always be 0.
+  waitedSeconds: number;
+  store: SendCounts;
+  email: SendCounts;
 };
 
 const SLIP = (name: string) => `coalesce((select case when d.status = 'arrived' then case when d.kept or e.missed_at is not null then 'recovered' else 'arrived' end
   when d.status in ('waiting', 'sending') then case when d.kept then 'kept' else 'moving' end else d.status end
   from deliveries d join apps a on a.id = d.app_id where d.event_id = e.id and a.name = '${name}' and a.test_mode is not null), case when e.received_at is null then 'missed' else 'none' end)`;
 
+async function readLastSend(workspaceId: string): Promise<(LastSend & { id: number }) | null> {
+  const send = await row<{ id: number; kind: string; again: boolean; at: Date }>(
+    `select id, kind, again, at from lab_sends s where workspace_id = $1
+       and not exists (select 1 from lab_runs r where r.workspace_id = $1 and coalesce(r.finished_at, now()) > s.at) order by id desc limit 1`,
+    [workspaceId],
+  );
+  if (!send) return null;
+  const counts = (name: string) => `(select jsonb_build_object(
+      'arrived', count(*) filter (where d.status = 'arrived'),
+      'late', count(*) filter (where d.status = 'arrived' and d.kept),
+      'kept', count(*) filter (where d.status in ('waiting', 'sending') and d.kept),
+      'moving', count(*) filter (where d.status in ('waiting', 'sending') and not d.kept),
+      'held', count(*) filter (where d.status = 'held'))
+    from ours o join deliveries d on d.event_id = o.id join apps a on a.id = d.app_id where a.name = '${name}' and a.test_mode is not null)`;
+  const facts = await row<Omit<LastSend, "kind" | "again" | "at">>(
+    `with mine as (select source, external_id, accepted from sender_events where send_id = $2),
+       ours as (select e.id, e.external_id, e.received_at, e.missed_at, e.sent_at from events e join mine m using (source, external_id) where e.workspace_id = $1)
+     select (select count(*) from mine) total,
+       (select count(*) from ours where received_at is not null) saved,
+       (select count(*) from mine m where accepted = false and not exists (select 1 from ours o where o.external_id = m.external_id)) unsaved,
+       (select count(*) from ours where received_at is null) missed,
+       (select count(*) from ours where received_at is not null and missed_at is not null) found,
+       (select count(*) from test_orders t join apps a on a.id = t.app_id join ours o using (external_id) where a.workspace_id = $1 and t.times > 1) twice,
+       (select coalesce(extract(epoch from max(d.arrived_at - d.created_at)), 0)::float from ours o join deliveries d on d.event_id = o.id where d.kept) "waitedSeconds",
+       ${counts("Test store")} store, ${counts("Test email")} email`,
+    [workspaceId, send.id],
+  );
+  return { ...facts!, id: send.id, kind: send.kind, again: send.again, at: send.at.toISOString() };
+}
+
 export async function readLab(w: Workspace): Promise<Lab> {
-  const [totals, repeats, apps, runs, shown] = await Promise.all([
+  const last = await readLastSend(w.id);
+  const [news, totals, repeats, apps, runs, shown] = await Promise.all([
+    readNews(w.id),
     row<{ queued: number; sent: number; saved: number; missed: number; unsaved: number }>(
       `with mine as (select source, external_id, bool_or(sent_at is not null) sent, bool_or(accepted is not null) done from sender_events where workspace_id = $1 group by 1, 2)
        select count(*) filter (where not sent) queued, count(*) filter (where sent) sent, count(*) filter (where e.received_at is not null) saved,
@@ -49,12 +99,12 @@ export async function readLab(w: Workspace): Promise<Lab> {
        from lab_runs where workspace_id = $1 order by test, id desc`,
       [w.id],
     ),
-    // What still needs attention first, then the newest.
+    // After you press Send, only those. Otherwise what still needs attention first, then the newest.
     rows<LabRow>(
       `select e.id, e.title, e.subtitle, e.amount, e.currency, e.status, ${SLIP("Test store")} store, ${SLIP("Test email")} email
-       from events e where e.workspace_id = $1 and exists (select 1 from sender_events s where s.workspace_id = $1 and s.external_id = e.external_id)
+       from events e where e.workspace_id = $1 and exists (select 1 from sender_events s where s.workspace_id = $1 and s.external_id = e.external_id and ($2::bigint is null or s.send_id = $2))
        order by case e.status when 'needs' then 0 when 'missed' then 1 when 'kept' then 2 when 'moving' then 3 else 4 end, e.seq desc limit 10`,
-      [w.id],
+      [w.id, last?.id ?? null],
     ),
   ]);
   return {
@@ -67,5 +117,7 @@ export async function readLab(w: Workspace): Promise<Lab> {
     runningAll: runs.some((r) => r.running && r.run_next),
     canRepeat: totals!.saved > 0,
     rows: shown,
+    last,
+    news,
   };
 }
