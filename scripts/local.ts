@@ -118,6 +118,8 @@ try {
     await new Promise((done) => setTimeout(done, 500));
   }
   run("worker", ["--import", "tsx", "worker/index.ts"], env);
+  // The address is ours, so it's safe to hand to the Windows shell.
+  if (process.argv.includes("open") && process.platform === "win32") spawn("cmd", ["/c", "start", "", APP_URL], { stdio: "ignore" });
   console.log(`\nReady. Open ${APP_URL} in your browser.\nTo stop, press Ctrl+C here.\n`);
 } catch (error) {
   console.error(`\n${error instanceof Error ? error.message : error}`);

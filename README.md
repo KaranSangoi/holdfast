@@ -23,7 +23,7 @@ npm install
 npm run local
 ```
 
-Then open the address it prints. `npm run local -- fresh` starts again with an empty database.
+Then open the address it prints. On Windows you can double-click `start-windows.cmd` instead. `npm run local -- fresh` starts again with an empty database.
 
 To work on the code with your own Postgres instead:
 
