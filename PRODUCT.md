@@ -1,42 +1,54 @@
 # Product
 
-## Who it's for
+## Riya's real problem
 
-Riya is one of 3 engineers at a company with an online store. Her worst moment is when the store's server goes down and events are missed. Customers start complaining that they paid but no order was received. Then the nightmare starts: she has to go through the logs of every connected app to find which events are missing and what to reconcile.
+Riya is one of 3 engineers at a company with an online store. When the store's server goes down, events are missed, and she hears about it from customers who paid but got no order. Then the nightmare starts: she has to go through the logs of every connected app to find what is missing and what to reconcile.
 
-## What she sees first
+**The most important thing she needs to do** is find out if anything needs her, and act on it. So the biggest, boldest thing on the screen is whatever needs her attention, in red, with the action to take. If nothing needs her but the store was down, she sees what was affected, when, and that everything is recovered.
 
-The biggest, boldest thing on the screen is whatever needs her attention. It is red and tells her what action to take. When she opens it, she gets the details: what went wrong and why it needs her.
+## How people solve this today, and what I do differently
 
-While the store is still down but nothing is lost, the screen is amber. She can see what is down, so she can decide on the spot and let the decision makers know.
+| Today | Good at | What Riya still doesn't get |
+| --- | --- | --- |
+| Stripe's own retries | Tries again for up to 3 days | Shopify stops after 4 hours and GitHub doesn't retry at all, so she has three different places to check |
+| Hookdeck, Svix, Convoy | Saving, retrying, sending again | They talk about events and endpoints, not customers and orders. They mostly know only what reached them |
+| A home-made queue and a nightly check | Cheap, full control | She has to build it and look after it |
 
-If nothing needs her but the store was down, she sees what was affected, when, and that everything is recovered. She can still click on it to check the details.
+I read their public pages. I have not used them in a live store. What I do differently:
 
-## What it fixes by itself, and what it asks about
-
-Say a customer paid on Stripe while the store was down. Holdfast keeps that update and sends it when the store is back, so the order gets created without anyone clicking. If Holdfast itself was down for a short time, it also gets the missed updates back by itself. How long counts as "short" can be changed.
-
-But it should never go ahead when there may be a duplicate, or when the store refuses an update. It holds those and notifies Riya instead.
+- **It speaks in customers and orders.** "Ananya Menon, paid order #98671", not an event code.
+- **It also finds what never arrived**, by comparing lists by ID.
+- **It fixes what is certain and asks about what isn't.** Updates kept while the store was down are sent by themselves. A possible double payment, or an order someone may have typed in by hand, is held for Riya.
 
 ## The extra: an outage report for each team
 
-In a big company, customer support, marketing, ops and tech all need to know what happened after an outage, and each one needs something different. So the report has a version for each team. They can get on with their own work or messages without going back and forth, and nobody has to bug anyone else for updates.
+After an outage, customer support, marketing, ops and tech all ask Riya what happened, and each one needs something different. So the report has a version for each team. They can get on with their work without going back and forth, and nobody has to bug anyone for updates.
 
-## Where my time went
+## Ideas I rejected
 
-Most of my time went into understanding the problem. I have worked on many apps, WordPress and Shopify sites and ecommerce, but I had never really thought about companies that get orders 24/7. This was an eye opener: things get messy very quickly if events aren't logged and fully recovered. After that, it was brainstorming with AI and understanding the plan and architecture.
+- **An AI-led product.** This was my first idea. But whether a paid order exists must be exactly right every time, so the core is a strong rule-based check, with no AI. If AI agents run the store one day, this matters even more: an agent only knows what it is told, so what tells it must not guess.
+- **Comparing lists every 5 minutes.** Not needed, and costly. Once a day and after every outage is enough.
+- **Showing form mistakes** like a wrong pincode. The store's own form already catches those. They are not missing events.
+- **Charts and graphics.** They looked nice and told Riya nothing.
 
-## What I left out, and why
+## The look
 
-- **Logins, team members and company accounts.** Each visitor gets a separate space, but there is no sign-in and no way to invite a team.
-- **Billing and subscriptions.**
-- **Real Stripe, Shopify and GitHub accounts.** Everything was tested with a test sender that signs messages the way they do. When Holdfast was down, it recovered missed updates from the test sender's list, not from Stripe's real one.
-- **More event types and scenarios.** I tried orders, refunds, stock changes, address changes and code pushes, across the 7 failures I thought mattered most.
+I wanted it calm on a normal day and very clear on a bad one. Each colour has one meaning: red needs a person, amber is kept safe, blue is being sent, green is done.
 
-I wanted to prove the base idea with dummy data first. If it works, real accounts can be connected later. If it needs changes after discussion, we can make them without being tied to live APIs.
+The AI's first versions looked like any AI dashboard: chart-like graphics, then long text without structure. I removed them all and started again from research on how real products show these states. Then I kept pushing on one question: where exactly is the problem? That is why the screen shows sender → Holdfast → app, and which link is broken.
 
-## What I'd do next
+## What I left out
 
-1. **Connect a staging store.** Use a staging version of the store with the real APIs in test mode, and run the same failures again.
-2. **Act on feedback.** Anything that comes back from the review gets handled before I add new features.
-3. **Ask Riya about the UI.** I'd ask what is missing, what she never uses, and whether it should stay this minimal.
+Logins, teams, billing, and real Stripe, Shopify and GitHub accounts. Everything was tested with a test sender that signs messages the way they do. I had never really thought about stores that get orders 24/7, so most of my time went into understanding the problem. I wanted to prove the base idea with made-up data before connecting anything live.
+
+## What I'd build next
+
+1. **A staging store with the real APIs** in test mode, running the same failures again. This includes reading Stripe's real list.
+2. **An assistant for Riya.** It reads the same facts, explains them in plain words and suggests what to do first. It can press the same buttons, but only after she says yes.
+3. **Watch Riya use it**, then ask what is missing and what she never touches.
+
+**I'd know it worked if:**
+
+- she hears about an outage from Holdfast, not from a customer
+- she doesn't open a log to find a missing order
+- no paid order is lost, and none is created twice
