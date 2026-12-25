@@ -17,8 +17,8 @@ export type Lab = {
   receiverOn: boolean;
   comparing: boolean;
   queued: number; // still to be sent
-  sent: number; // different updates sent since "Clear all"
-  saved: number;
+  sent: number; // different test updates sent since "Clear tests"
+  saved: number; // everything in this space, from any sender
   missed: number;
   unsaved: number; // turned away while Holdfast is off
   repeats: number;
@@ -85,14 +85,16 @@ export async function readLab(w: Workspace, ask: { show: LabShow; limit: number 
   const last = await readLastSend(w.id);
   const [news, totals, repeats, apps, runs, shown, byStatus] = await Promise.all([
     readNews(w.id),
-    row<{ queued: number; sent: number; saved: number; missed: number; unsaved: number }>(
+    row<{ queued: number; sent: number; saved: number; missed: number; unsaved: number; canRepeat: boolean }>(
       `with mine as (select source, external_id, bool_or(sent_at is not null) sent, bool_or(accepted is not null) done from sender_events where workspace_id = $1 group by 1, 2)
-       select count(*) filter (where not sent) queued, count(*) filter (where sent) sent, count(*) filter (where e.received_at is not null) saved,
-         count(*) filter (where e.id is not null and e.received_at is null) missed, count(*) filter (where e.id is null and done) unsaved
+       select count(*) filter (where not sent) queued, count(*) filter (where sent) sent, count(*) filter (where e.id is null and done) unsaved,
+         count(*) filter (where e.received_at is not null) > 0 "canRepeat",
+         (select count(*) from events where workspace_id = $1 and received_at is not null) saved,
+         (select count(*) from events where workspace_id = $1 and received_at is null) missed
        from mine m left join events e on e.workspace_id = $1 and e.source = m.source and e.external_id = m.external_id`,
       [w.id],
     ),
-    row<{ n: number }>("select coalesce(sum(repeats), 0)::int n from events e where workspace_id = $1 and repeats > 0 and exists (select 1 from sender_events s where s.workspace_id = $1 and s.external_id = e.external_id)", [w.id]),
+    row<{ n: number }>("select coalesce(sum(repeats), 0)::int n from events where workspace_id = $1", [w.id]),
     rows<LabApp>(
       `select a.name, a.test_mode mode, a.state, count(*) filter (where d.status = 'arrived') arrived, count(*) filter (where d.status in ('waiting', 'sending') and d.kept) kept,
          count(*) filter (where d.status in ('waiting', 'sending') and not d.kept) moving, count(*) filter (where d.status = 'held') held
@@ -104,16 +106,16 @@ export async function readLab(w: Workspace, ask: { show: LabShow; limit: number 
        from lab_runs where workspace_id = $1 order by test, id desc`,
       [w.id],
     ),
-    // Straight from the database, newest first. The ones you just sent are marked.
+    // Straight from the database, newest first, including what other senders sent. The ones you just sent are marked.
     rows<LabRow>(
       `select e.id, e.title, e.subtitle, e.amount, e.currency, e.status, e.sent_at "sentAt", coalesce(s.mine, false) mine, ${SLIP("Test store")} store, ${SLIP("Test email")} email
-       from events e join (select source, external_id, bool_or(send_id = $2) mine from sender_events where workspace_id = $1 group by 1, 2) s using (source, external_id)
+       from events e left join (select source, external_id, bool_or(send_id = $2) mine from sender_events where workspace_id = $1 group by 1, 2) s using (source, external_id)
        where e.workspace_id = $1 and ($3::text[] is null or e.status = any($3)) and (not $4 or s.mine)
        order by e.seq desc limit $5`,
       [w.id, last?.id ?? null, STATUSES[ask.show], ask.show === "last", ask.limit],
     ),
     rows<{ status: Status; n: number }>(
-      "select status, count(*) n from events e where workspace_id = $1 and exists (select 1 from sender_events s where s.workspace_id = $1 and s.source = e.source and s.external_id = e.external_id) group by 1",
+      "select status, count(*) n from events where workspace_id = $1 group by 1",
       [w.id],
     ),
   ]);
@@ -125,7 +127,6 @@ export async function readLab(w: Workspace, ask: { show: LabShow; limit: number 
     apps,
     runs: runs.map(({ run_next: _, ...r }) => r),
     runningAll: runs.some((r) => r.running && r.run_next),
-    canRepeat: totals!.saved > 0,
     rows: shown,
     counts: Object.fromEntries(
       LAB_SHOWS.map((show) => [show, show === "last" ? (last ? last.saved + last.missed : 0) : byStatus.filter((b) => STATUSES[show]?.includes(b.status) ?? true).reduce((sum, b) => sum + b.n, 0)]),

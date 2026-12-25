@@ -7,6 +7,7 @@ import { queue } from "@/lab/sender";
 import { pool, row, transaction } from "@/lib/db";
 import { readEvent, readToday } from "@/lib/view";
 import { openWorkspace } from "@/lib/workspace";
+import { readLab } from "@/lib/lab-view";
 import { arrive, compare, messages, setUp, slip, space, statuses, tearDown, turn, turnUntil } from "./helpers";
 
 beforeAll(setUp);
@@ -307,4 +308,14 @@ describe("looking days later", () => {
     await daysPass(id, 90);
     expect((await readToday(await openWorkspace(id), { days: 1 })).counts.needs).toBe(1);
   });
+});
+
+test("Try it out counts and lists what came from outside too", async () => {
+  const { id } = await space("store", "email");
+  for (const s of many(5)) await arrive(id, s);
+  await turnUntil(async () => (await statuses(id)).ok === 5);
+  const lab = await readLab(await openWorkspace(id));
+  expect(lab).toMatchObject({ saved: 5, missed: 0, sent: 0, canRepeat: false });
+  expect(lab.counts.all).toBe(5);
+  expect(lab.rows).toHaveLength(5);
 });

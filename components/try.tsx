@@ -69,7 +69,7 @@ export function TryItOut() {
         <div className="flex flex-wrap gap-2 sm:ml-auto">
           {lab.sent > 0 && (
             <Button disabled={!!busy} onClick={() => act("clear", clearAllTests)}>
-              Clear all
+              Clear tests
             </Button>
           )}
         </div>
@@ -190,8 +190,8 @@ export function TryItOut() {
                 </div>
               </div>
             </Card>
-            <Card title="Test updates" aside={lab.queued ? `${lab.queued} still to go` : "Newest first"}>
-              {lab.sent > 0 && (
+            <Card title="Latest updates" aside={lab.queued ? `${lab.queued} still to go` : "Newest first"}>
+              {lab.counts.all > 0 && (
                 <div className="flex [scrollbar-width:none] overflow-x-auto border-b border-line px-1.5">
                   {SHOW.map(([key, label, look]) => (
                     <button
@@ -254,7 +254,7 @@ export function TryItOut() {
                     </Link>
                   </div>
                 </>
-              ) : lab.sent === 0 ? (
+              ) : !lab.counts.all ? (
                 <Empty icon="box" tone="grey" title="Nothing sent yet" text="Run a test or send something, and each update shows up here with how far it got." />
               ) : (
                 <Empty icon="search" tone="grey" title={show === "last" && !lab.last ? "Nothing sent by hand since the last test" : "None right now"}>

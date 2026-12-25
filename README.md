@@ -2,7 +2,7 @@
 
 Keeps every update from Stripe, Shopify and GitHub safe, and gets it to each of your apps, even when one of them (or Holdfast itself) goes down.
 
-- **Live:** _add the address after deploying_
+- **Live:** https://web-production-10d69448.up.railway.app
 - **Why it's built this way:** [PRODUCT.md](PRODUCT.md) and [ARCHITECTURE.md](ARCHITECTURE.md)
 - **How AI was used:** [ai/](ai/)
 
