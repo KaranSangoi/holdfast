@@ -1,6 +1,6 @@
 # How I worked with AI
 
-Spelling is as I typed it. The full chat goes in the `sessions` folder.
+Spelling is as I typed it. The chat is in [sessions/claude-app-chat.md](sessions/claude-app-chat.md).
 
 ## The prompt that shaped the architecture most
 

@@ -35,6 +35,13 @@ npm run dev               # the website, on http://localhost:3000
 npm run worker:dev        # in a second terminal: sends, retries and compares
 ```
 
+| Setting | Needed? | What it is |
+| --- | --- | --- |
+| `DATABASE_URL` | Yes | The address of your Postgres |
+| `APP_URL` | Yes | Where the website can be reached, with no slash at the end |
+| `DATABASE_POOL` | No | How many database connections each program may open. 10 if left out |
+| `TEST_DATABASE_URL` | Only for tests | A separate, empty Postgres |
+
 Both have to be running. Without the worker, updates are saved but not sent on.
 
 To run the tests:
