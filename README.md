@@ -11,6 +11,7 @@ Keeps every update from Stripe, Shopify and GitHub safe, and gets it to each of 
 1. Open the site and go to **Try it out**.
 2. Press **Run all 7**. Each test sends real signed requests through the real system, then checks what the test apps actually received.
 3. Go to **Overview**. Two orders are held for you, and 40 missed updates are waiting for your OK.
+4. Under **Outages**, open one that is over. **Tell a team** writes a separate note for customer support, operations, marketing and tech.
 
 No account is needed. Each visitor gets a separate space, so two people testing at once don't affect each other. To see the same space on your phone, use the link in **Connections**.
 

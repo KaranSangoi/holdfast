@@ -1,13 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { saveAskAfter } from "@/app/actions";
+import type { ReportFacts } from "@/lib/report";
 import { SOURCE_LABEL } from "@/lib/sources";
 import type { OutageView, Slot, Today } from "@/lib/view";
 import { Timeline } from "./event-detail";
 import { copy, useAct, useSay } from "./live";
+import { NAMES_PEOPLE, type Team, TEAMS, writeReport } from "./team-report";
 import { Button, Card, Chip, Facts, FIELD, Icon, Steps } from "./ui";
-import { clockWithSeconds, dayOf, lasting, PERIOD, updates, wasDown, when } from "./words";
+import { clockWithSeconds, dayOf, lasting, PERIOD, updates, when } from "./words";
 
 export function OutageCard({ today: t, outage: o }: { today: Today; outage: OutageView }) {
   const app = t.apps.find((a) => a.name === o.who);
@@ -36,40 +38,75 @@ export function OutageCard({ today: t, outage: o }: { today: Today; outage: Outa
   );
 }
 
-/** The extra we chose to build: everyone who asks "what happened?" gets the same true answer in one paste. */
+/** The extra we chose to build. After an outage every team asks "what happened?", and each needs a different answer. */
 export function Report({ today: t, outage: o }: { today: Today; outage: OutageView }) {
   const say = useSay();
-  if (!o.endedAt || !o.finishedAt || !o.tally.total) return null;
-  const who = o.who ?? "Holdfast";
+  const [team, setTeam] = useState<Team>("everyone");
+  const [facts, setFacts] = useState<{ key: string; facts: ReportFacts } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const over = !!o.endedAt && !!o.finishedAt && o.tally.total > 0;
+  // Asked for again only when a decision changes what the report says.
+  const key = `${o.id} ${o.tally.back} ${o.tally.needs} ${o.tally.closed}`;
+  const wanted = over && team !== "everyone";
+  useEffect(() => {
+    if (!wanted) return;
+    const stop = new AbortController();
+    fetch(`/api/report?outage=${o.id}`, { cache: "no-store", signal: stop.signal })
+      .then(async (reply) => {
+        if (!reply.ok) throw new Error(String(reply.status));
+        setFacts({ key, facts: (await reply.json()) as ReportFacts });
+        setFailed(false);
+      })
+      .catch(() => !stop.signal.aborted && setFailed(true));
+    return () => stop.abort();
+  }, [wanted, key, o.id]);
+  if (!over) return null;
+
   const { total, back, needs, closed } = o.tally;
-  const short = Date.parse(o.endedAt) - Date.parse(o.startedAt) < 10 * 60_000;
-  const lost = total - back - needs - closed;
-  const how = o.who ? "kept safe" : "missed, then found";
-  const text = [
-    wasDown(o, t.now),
-    `${updates(total)} ${total === 1 ? "was" : "were"} ${how}: ${o.bySource.map((s) => `${s.total} from ${SOURCE_LABEL[s.source]}`).join(", ")}.`,
-    `${back} delivered since. ${needs ? `${needs} still being checked by hand. ` : ""}${closed ? `${closed} left out on purpose. ` : ""}${lost === 0 ? "None lost." : `${lost} not accounted for.`}`,
-    o.longestWaitSeconds ? `The longest any of them waited was ${lasting(o.longestWaitSeconds * 1000)}${o.longestWaitSeconds > o.downSeconds ? ", catching up included" : ""}.` : "",
-  ].filter(Boolean).join("\n");
+  const short = Date.parse(o.endedAt!) - Date.parse(o.startedAt) < 10 * 60_000;
+  const ready = team === "everyone" || facts?.key === key;
+  const text = ready ? writeReport(team, o, facts?.facts ?? null, t.now) : "";
+  const label = TEAMS.find(([k]) => k === team)![1];
   return (
     <Card title="Outage report">
-      <div className="grid gap-4 px-[18px] py-3.5">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 px-[18px] py-3.5">
         <Facts
           wide
           items={[
             ["Down for", `${lasting(o.downSeconds * 1000)}${o.times > 1 ? `, in ${o.times} drops` : ""}`],
-            ["When", short ? `${dayOf(o.startedAt, t.now) ? `${dayOf(o.startedAt, t.now)}, ` : ""}${clockWithSeconds(o.startedAt)} to ${clockWithSeconds(o.endedAt)}` : `${when(o.startedAt, t.now)} to ${when(o.endedAt, t.now)}`],
+            ["When", short ? `${dayOf(o.startedAt, t.now) ? `${dayOf(o.startedAt, t.now)}, ` : ""}${clockWithSeconds(o.startedAt)} to ${clockWithSeconds(o.endedAt!)}` : `${when(o.startedAt, t.now)} to ${when(o.endedAt!, t.now)}`],
             [o.who ? "Kept safe" : "Missed", updates(total)],
             ["Recovered", updates(back)],
             ...(needs ? [["Held for you", updates(needs)] as [string, string]] : []),
             ...(closed ? [["Left out", `${updates(closed)}, by you`] as [string, string]] : []),
             ...(o.longestWaitSeconds ? [["Longest wait", `${lasting(o.longestWaitSeconds * 1000)}${o.longestWaitSeconds > o.downSeconds ? ", with catching up" : ""}`] as [string, string]] : []),
-            ["Lost", String(lost)],
+            ["Lost", String(total - back - needs - closed)],
           ]}
         />
-        <Button icon="copy" onClick={() => copy(text, say, "Copied. Paste it into your team chat.")}>
-          Copy report for the team
-        </Button>
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5 border-t border-line pt-3.5">
+          <label className="grid gap-1.5">
+            <span className="font-bold">Tell a team</span>
+            <select value={team} onChange={(e) => setTeam(e.target.value as Team)} className={`${FIELD} px-2.5`}>
+              {TEAMS.map(([k, name]) => (
+                <option key={k} value={k}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div role="region" aria-label={`What ${label} will read`} tabIndex={0} className="max-h-64 min-h-20 overflow-y-auto rounded-md border border-line bg-head px-3 py-2.5 text-sm [overflow-wrap:anywhere] whitespace-pre-wrap">
+            {ready ? text : failed ? "We couldn’t load this one. Pick another team, then try again." : "Writing it…"}
+          </div>
+          {NAMES_PEOPLE.includes(team) && (
+            <p className="flex gap-1.5 text-sm text-soft">
+              <Icon name="alert" size={16} className="mt-0.5 flex-none" />
+              May name customers. Send it only to this team.
+            </p>
+          )}
+          <Button icon="copy" disabled={!ready} onClick={() => copy(text, say, team === "everyone" ? "Copied. Paste it into your team chat." : `Copied. Paste it to ${label}.`)}>
+            {team === "everyone" ? "Copy for everyone" : `Copy for ${label}`}
+          </Button>
+        </div>
       </div>
     </Card>
   );

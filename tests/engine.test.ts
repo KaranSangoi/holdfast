@@ -8,6 +8,8 @@ import { pool, row, transaction } from "@/lib/db";
 import { readEvent, readToday } from "@/lib/view";
 import { openWorkspace } from "@/lib/workspace";
 import { readLab } from "@/lib/lab-view";
+import { readReport } from "@/lib/report";
+import { TEAMS, writeReport } from "@/components/team-report";
 import { arrive, compare, messages, setUp, slip, space, statuses, tearDown, turn, turnUntil } from "./helpers";
 
 beforeAll(setUp);
@@ -318,4 +320,64 @@ test("Try it out counts and lists what came from outside too", async () => {
   expect(lab).toMatchObject({ saved: 5, missed: 0, sent: 0, canRepeat: false });
   expect(lab.counts.all).toBe(5);
   expect(lab.rows).toHaveLength(5);
+});
+
+describe("the outage report, for each team", () => {
+  const reports = async (id: string) => {
+    const { outage } = await readToday(await openWorkspace(id), {});
+    const facts = await readReport(id, outage!.id);
+    return Object.fromEntries(TEAMS.map(([team]) => [team, writeReport(team, outage!, facts, new Date().toISOString())]));
+  };
+
+  test("names people only for support and operations, and counts the same everywhere", async () => {
+    const { id, apps } = await space(["store", { makesOrders: true }]);
+    apps.store!.answer = () => 503;
+    const order = sample("order");
+    for (const s of [order, sample("refund"), sample("stock"), sample("code")]) await arrive(id, s);
+    await turnUntil(async () => (await statuses(id)).kept === 4);
+    apps.store!.answer = () => 200;
+    await turnUntil(async () => (await statuses(id)).recovered === 4);
+    await turn();
+
+    const { title, email, order_no } = (await pool.query("select title, email, order_no from events where external_id = $1", [order.externalId])).rows[0];
+    const r = await reports(id);
+    expect(r.support).toContain(`${title} (${email}), order ${order_no}`);
+    expect(r.ops).toMatch(new RegExp(`Pack these first[^]*order ${order_no}, ${title}`));
+    expect(r.ops).toContain("Stock changes that came in late");
+    expect(r.marketing).toContain("Yes. 1 paid order worth");
+    expect(r.tech).toContain("It answered with error 503");
+    for (const team of ["everyone", "marketing", "tech"]) for (const secret of [title, email, order_no]) expect(r[team]).not.toContain(secret);
+    for (const team of ["everyone", "tech"]) expect(r[team]).toContain("4 updates");
+  });
+
+  test("tells support not to promise an order that is still held", async () => {
+    const { id, apps } = await space(["store", { makesOrders: true }]);
+    apps.store!.answer = () => 503;
+    const first = sample("order");
+    await arrive(id, first);
+    await turnUntil(async () => (await statuses(id)).kept === 1);
+    apps.store!.answer = (() => 422) as never;
+    await turnUntil(async () => (await statuses(id)).needs === 1);
+    await turn();
+    const r = await reports(id);
+    expect(r.support).toMatch(/don’t promise anything yet:[^]*the app said no/);
+    expect(r.support).not.toContain("tell them it’s fine");
+    expect(r.ops).toContain("Don’t pack these yet");
+    expect(r.tech).toContain(`${first.externalId}: the app said no`);
+  });
+
+  test("doesn’t send operations packing when only email was down, and one space can’t read another’s", async () => {
+    const { id, apps } = await space("email");
+    apps.email!.answer = () => 503;
+    await arrive(id, sample("order"));
+    await turnUntil(async () => (await statuses(id)).kept === 1);
+    apps.email!.answer = () => 200;
+    await turnUntil(async () => (await statuses(id)).recovered === 1);
+    await turn();
+    const r = await reports(id);
+    expect(r.ops).toContain("Nothing for you to do");
+    expect(r.marketing).toContain("went through as normal");
+    const { outage } = await readToday(await openWorkspace(id), {});
+    expect(await readReport("someone-elses-key", outage!.id)).toBeNull();
+  });
 });
